@@ -28,18 +28,25 @@ freely it should reach for it.
 ## Using it
 
 **Composer → 提问 · 适中** (beside the model selector) opens the level list and
-the countdown list, plus *Follow the default* once this session has an override.
-A small dot on the trigger means this session overrides something.
+the countdown list, plus *Follow the defaults* once this session has an override.
+The trigger shows the current level and countdown; a warning dot means this
+session overrides something, and the trigger turns error-coloured with the
+reason in its tooltip if the Host cannot be reached.
 
 **Settings → Question pacing** sets the global defaults new sessions inherit.
 
+A question that nobody answers keeps a row above the composer — **1 组未回复的问题**
+/ *1 unanswered question* — listing every question still open in this session.
+Choose one to reopen its card and answer. (The composer seat shows only one
+question card at a time, which is why this row exists.)
+
 | Level | The agent asks… |
 |---|---|
-| Never ask | Only when explicitly asked, or before something irreversible |
+| Only when asked | When you explicitly ask to be consulted, or before something irreversible |
 | Ask rarely | Only when a missing fact blocks the work and no tool can find it |
 | Ask sometimes | When the answer changes what gets built and the workspace cannot settle it |
 | Ask often | Before large or hard-to-undo work, and on ambiguous requests |
-| Always ask | Before acting on any decision that changes the result |
+| Ask at every step | Before each step that changes the result, unless you said not to ask |
 
 A model can still override the countdown for one call, including `timeout: -1`
 to request a genuinely blocking wait.
@@ -82,9 +89,10 @@ dsh plugin --profile <profile> add github:yx333221c/dsh-question-pacing
 
 Ask the agent anything that makes it ask you a question. The card shows a
 countdown in its header; leave it alone and the agent resumes on its own
-instead of waiting forever. If the composer control shows
-`The Host half is not loaded (route 404)`, the Host row did not activate —
-check **Settings → Plugins**.
+instead of waiting forever, and the question reappears as a row above the
+composer. If the composer control turns error-coloured with
+`The Host half is not loaded yet`, the Host row did not activate — check
+**Settings → Plugins**.
 
 ### Uninstall
 

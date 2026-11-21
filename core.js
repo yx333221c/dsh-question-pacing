@@ -273,7 +273,7 @@ export function tierPolicy(tier) {
         + 'Ask before large, expensive or hard-to-undo work, and whenever two reasonable readings of the request lead to different deliverables. '
         + 'Do not ask about anything you can settle by reading the workspace.'
     case 'mandatory':
-      return 'The user has set asking to the HIGHEST level: ask before you act on any decision, and ask at each step that changes the result. '
+      return 'The user has set asking to the HIGHEST level: ask before every step that changes the result. '
         + 'One call may carry several questions. The only exception is an explicit instruction from the user not to ask.'
     default:
       return 'The user has set asking to the MIDDLE level: ask when the answer changes what you build and reading the workspace cannot settle it. '

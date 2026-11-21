@@ -1,16 +1,21 @@
 /**
  * Question pacing — browser half.
  *
- * Two surfaces over one model:
+ * Three surfaces over one model:
  *
- * - the asking-level control in the composer tool row, which edits this
- *   Session's override;
- * - a settings section holding the global defaults both knobs fall back to.
+ * - the asking-level control in the composer tool row, editing this Session's
+ *   override;
+ * - a settings section holding the global defaults both knobs fall back to;
+ * - a dock row above the composer that counts questions still waiting for an
+ *   answer and reopens one.
  *
  * The countdown itself stays the shipped one. This plugin only decides how long
  * it runs, which is why the control shows a duration rather than counting
  * anything down: the Host owns the deadline and the native question card owns
  * the countdown in its own header (with its own pause).
+ *
+ * Everything reads the shared store below, so a global change made in Settings
+ * is visible in a mounted composer control without reopening it.
  */
 
 window.__ModuleLoader__.load({
@@ -31,31 +36,38 @@ window.__ModuleLoader__.load({
     const WAITS = [30, 60, 120, 300, 600]
 
     /**
-     * Bilingual copy, in the module rather than the slot locale seat so both
+     * Bilingual copy, in the module rather than the slot locale seat so all
      * surfaces share one table. The package's `locale/*.json` holds the
      * plugin-page metadata a locale switch reads.
+     *
+     * Level labels state exactly what `core.js#tierPolicy` instructs: `minimal`
+     * keeps two exceptions, and `mandatory` keeps its "unless told otherwise",
+     * because a label that promises more than the prompt delivers is a lie the
+     * user cannot see.
      */
     const COPY = {
       en: {
         control: 'Asking',
-        triggerAria: label => `Asking level: ${label}`,
-        menuAria: 'Asking level and question countdown',
-        levelHeader: 'How freely should I ask?',
+        triggerAria: label => `How often the agent asks: ${label}`,
+        popoverAria: 'Asking level and question countdown',
+        levelHeader: 'How freely the agent asks',
         waitHeader: 'Question countdown',
-        followGlobal: 'Follow the default',
-        followGlobalHint: 'Clear this session’s override',
+        followGlobal: 'Follow the defaults',
+        followGlobalHint: 'Clear both overrides for this session',
         sessionScope: 'Changes apply to this session only.',
-        saving: 'Saving…',
         failed: 'Could not save',
-        routeMissing: 'The Host half is not loaded (route 404). Enable Question pacing under Settings → Plugins, then reload the page.',
+        retry: 'Retry',
+        routeMissing: 'The Host half is not loaded yet. Enable Question pacing under Settings → Plugins, then reload the page.',
         loading: 'Loading…',
         pendingNote: 'When it ends the agent continues on its own; the question stays answerable.',
+        overridden: 'overridden',
+        noChoiceSelected: 'Current value',
         tiers: {
-          minimal: ['Never ask', 'Only when explicitly asked, or before something irreversible.'],
+          minimal: ['Only when asked', 'When you explicitly ask to be consulted, or before something irreversible.'],
           rarely: ['Ask rarely', 'Only when a missing fact blocks the work and no tool can find it.'],
           balanced: ['Ask sometimes', 'When the answer changes what gets built and the workspace cannot settle it.'],
           often: ['Ask often', 'Before large or hard-to-undo work, and on ambiguous requests.'],
-          mandatory: ['Always ask', 'Before acting on any decision that changes the result.'],
+          mandatory: ['Ask at every step', 'Before each step that changes the result, unless you said not to ask.'],
         },
         settingsTitle: 'Question pacing',
         settingsLead: 'How freely the agent asks, and how long a question card counts down before the agent continues on its own. A session can override both from the composer.',
@@ -64,31 +76,33 @@ window.__ModuleLoader__.load({
         settingsReset: 'Clear the defaults',
         minute: 'min',
         second: 's',
-        unanswered: count => `${String(count)} unanswered question${count === 1 ? '' : 's'}`,
-        unansweredHint: 'The agent has moved on. Click to reopen the card and answer.',
+        unanswered: count => (count === 1 ? '1 unanswered question' : `${String(count)} unanswered questions`),
+        unansweredHint: 'The agent has moved on. Choose one to reopen its card.',
         reopened: 'Reopened this question.',
-        reopenFailed: 'That card is no longer open in this page.',
+        reopenUnavailable: 'This page holds no card for that question; open the session it belongs to.',
       },
       zh: {
         control: '提问',
-        triggerAria: label => `提问等级：${label}`,
-        menuAria: '提问等级与提问倒计时',
-        levelHeader: '应该多主动提问？',
+        triggerAria: label => `agent 提问的主动程度：${label}`,
+        popoverAria: '提问等级与提问倒计时',
+        levelHeader: 'agent 提问的主动程度',
         waitHeader: '提问倒计时',
         followGlobal: '跟随默认设置',
-        followGlobalHint: '清除本会话的单独设置',
+        followGlobalHint: '清除本会话的两项单独设置',
         sessionScope: '修改只作用于本会话。',
-        saving: '保存中…',
         failed: '保存失败',
-        routeMissing: '宿主半边未加载（路由 404）：请在「设置 → 插件」中启用提问节奏，然后刷新页面。',
+        retry: '重试',
+        routeMissing: '宿主半边尚未加载：请在「设置 → 插件」中启用提问节奏，然后刷新页面。',
         loading: '加载中…',
         pendingNote: '倒计时结束后 agent 会先继续工作，问题仍然可以回答。',
+        overridden: '已单独设置',
+        noChoiceSelected: '当前值',
         tiers: {
-          minimal: ['不要提问', '仅在你明确要求时，或动手前会造成不可逆后果时。'],
+          minimal: ['只在被要求时问', '仅在你明确要求被征询时，或动手前会造成不可逆后果时。'],
           rarely: ['尽量少问', '只有缺少某个事实、且工具查不到时才问。'],
           balanced: ['适中', '答案会改变产出、且工作区里找不到依据时才问。'],
           often: ['多问', '大改动、难回退的工作前，以及需求有歧义时。'],
-          mandatory: ['必须提问', '任何会影响结果的决定，动手前都要问。'],
+          mandatory: ['每一步都问', '每个会改变结果的步骤前都问，除非你说过不要问。'],
         },
         settingsTitle: '提问节奏',
         settingsLead: '控制 agent 提问的主动程度，以及提问卡片倒计时的长度（倒计时结束 agent 会先继续工作）。本会话可在输入框工具行单独覆盖。',
@@ -98,9 +112,9 @@ window.__ModuleLoader__.load({
         minute: '分钟',
         second: '秒',
         unanswered: count => `${String(count)} 组未回复的问题`,
-        unansweredHint: 'agent 已经先继续工作了。点一下重新打开卡片回答。',
+        unansweredHint: 'agent 已经先继续工作了。选一条可以重新打开它的卡片。',
         reopened: '已重新打开这个问题。',
-        reopenFailed: '这张卡片在本页已经不再打开。',
+        reopenUnavailable: '本页没有这张卡片；请打开它所属的会话。',
       },
     }
 
@@ -133,7 +147,7 @@ window.__ModuleLoader__.load({
       return typeof value === 'string' && TIERS.includes(value)
     }
 
-    /** A countdown as `45s`, `2 min` / `45 秒`, `2 分钟`. */
+    /** A countdown as `45s` / `45 秒`, or `2 min` / `2 分钟`. */
     function waitLabel(seconds, copy) {
       const value = Number(seconds)
       if (!Number.isFinite(value) || value <= 0) return ''
@@ -143,64 +157,99 @@ window.__ModuleLoader__.load({
       return `${text} ${copy.minute}`
     }
 
-    /** GET the Host state, scoped to one session when given. */
-    async function readState(sessionId) {
-      const query = typeof sessionId === 'string' && sessionId !== ''
-        ? `?session=${encodeURIComponent(sessionId)}`
-        : ''
-      const response = await fetch(`${ROUTE}${query}`, {
-        method: 'GET',
-        credentials: 'same-origin',
-        headers: { accept: 'application/json' },
-      })
-      if (response.status === 404) {
-        const failure = new Error('host-route-missing')
-        failure.routeMissing = true
-        throw failure
-      }
-      if (!response.ok) throw new Error(`the Host answered ${response.status}`)
-      return response.json()
+    /* ------------------------------------------------------------------ *
+     * Shared store
+     *
+     * Both composer and settings surfaces read this one cache, so a global
+     * write is reflected in a mounted trigger. Entries are keyed by the
+     * session the Host computed `effective` for ('' = global view), and every
+     * write refetches the keys that are loaded: a global change moves the
+     * effective value of every session that does not override that knob.
+     * ------------------------------------------------------------------ */
+
+    const ABSENT = Object.freeze({ status: 'loading' })
+    const store = new Map()
+    const listeners = new Set()
+
+    /** Notify every mounted surface. */
+    function emit() {
+      for (const listener of [...listeners]) listener()
     }
 
-    /** Retry briefly while the Host route is still absent (plugin just enabled). */
-    async function readStateWithRetry(sessionId, attempts = 4) {
-      let last
-      for (let attempt = 0; attempt < attempts; attempt += 1) {
-        try {
-          return await readState(sessionId)
-        } catch (cause) {
-          last = cause
-          if (cause?.routeMissing !== true) throw cause
-          await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)))
+    /** Subscribe one surface. */
+    function subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    }
+
+    /** The cached entry for one key, never undefined. */
+    function entryOf(key) {
+      return store.get(key) ?? ABSENT
+    }
+
+    /** Session query string for one key. */
+    function queryOf(key) {
+      return key === '' ? '' : `?session=${encodeURIComponent(key)}`
+    }
+
+    /** Fetch one key and cache it. */
+    async function fetchKey(key) {
+      try {
+        const response = await fetch(`${ROUTE}${queryOf(key)}`, {
+          method: 'GET',
+          credentials: 'same-origin',
+          headers: { accept: 'application/json' },
+        })
+        if (response.status === 404) {
+          store.set(key, { status: 'missing' })
+          emit()
+          return
         }
+        if (!response.ok) throw new Error(`the Host answered ${response.status}`)
+        const data = await response.json()
+        store.set(key, { status: 'ready', data })
+      } catch (cause) {
+        store.set(key, {
+          status: 'error',
+          detail: cause?.message ?? String(cause),
+        })
       }
-      throw last
+      emit()
     }
 
-    /** PUT one patch and resolve with the fresh state. */
-    async function writePatch(patch, sessionId) {
-      const query = typeof sessionId === 'string' && sessionId !== ''
-        ? `?session=${encodeURIComponent(sessionId)}`
-        : ''
-      const response = await fetch(`${ROUTE}${query}`, {
+    /** Fetch every key currently cached, plus one more if it is new. */
+    async function refreshAll(extra) {
+      const keys = new Set(store.keys())
+      keys.add('')
+      if (extra !== undefined) keys.add(extra)
+      await Promise.all([...keys].map(key => fetchKey(key)))
+    }
+
+    /** Write one patch, then refresh what the change could have moved. */
+    async function writePatch(patch, key) {
+      const response = await fetch(`${ROUTE}${queryOf(key)}`, {
         method: 'PUT',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ patch, sessionId }),
+        body: JSON.stringify({ patch, sessionId: key === '' ? undefined : key }),
       })
       const payload = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(payload.detail ?? payload.error ?? `the Host answered ${response.status}`)
-      return payload
+      if (payload?.effective !== undefined) store.set(key, { status: 'ready', data: payload })
+      emit()
+      await refreshAll(key)
     }
 
     /**
-     * The state hook both surfaces share. `sessionId` undefined reads and
-     * writes the global defaults.
+     * Subscribe one surface to its key, loading it on first use.
+     * @param sessionId - session identity, or undefined for the global view.
+     * @returns the cached entry plus a writer that reports failure to the caller.
      */
     function usePacing(sessionId) {
-      const [state, setState] = useState(null)
-      const [error, setError] = useState('')
+      const key = sessionId === undefined ? '' : String(sessionId)
+      const entry = useSyncExternalStore(subscribe, () => entryOf(key), () => ABSENT)
       const [busy, setBusy] = useState(false)
+      const [failure, setFailure] = useState('')
       const alive = useRef(true)
 
       useEffect(() => {
@@ -208,55 +257,61 @@ window.__ModuleLoader__.load({
         return () => { alive.current = false }
       }, [])
 
-      const reload = useCallback(async () => {
-        try {
-          const data = await readStateWithRetry(sessionId)
-          if (!alive.current) return
-          setState(data)
-          setError('')
-        } catch (cause) {
-          if (!alive.current) return
-          setError(cause?.routeMissing === true ? 'route-missing' : (cause?.message ?? String(cause)))
-        }
-      }, [sessionId])
-
-      useEffect(() => { void reload() }, [reload])
+      useEffect(() => {
+        if (entry.status !== 'loading') return
+        void fetchKey(key)
+      }, [entry.status, key])
 
       const apply = useCallback(async patch => {
         setBusy(true)
-        setError('')
+        setFailure('')
         try {
-          const data = await writePatch(patch, sessionId)
-          if (alive.current) setState(data)
+          await writePatch(patch, key)
+          return true
         } catch (cause) {
-          if (alive.current) setError(cause?.message ?? String(cause))
+          if (alive.current) setFailure(cause?.message ?? String(cause))
+          return false
         } finally {
           if (alive.current) setBusy(false)
         }
-      }, [sessionId])
+      }, [key])
 
-      return { state, error, busy, apply, reload }
+      const reload = useCallback(() => { void fetchKey(key) }, [key])
+
+      return { entry, busy, failure, apply, reload }
     }
 
     /** Style vocabulary; theme tokens only, so light and dark both hold. */
     const S = {
+      // Matches the sibling composer chips (model / permission): borderless,
+      // 28px high, 13/20 label in the secondary tone.
       trigger: {
-        display: 'inline-flex', alignItems: 'center', gap: 5,
-        maxWidth: 190, height: 26, padding: '0 8px', borderRadius: 999,
-        border: '1px solid var(--dsw-alias-border-l1)', background: 'transparent',
-        color: 'var(--dsw-alias-label-secondary)', font: 'inherit', fontSize: 12,
-        cursor: 'pointer', whiteSpace: 'nowrap',
+        display: 'inline-flex', alignItems: 'center', gap: 4,
+        minWidth: 0, maxWidth: 190, height: 28, padding: '0 4px 0 8px',
+        border: 'none', borderRadius: 'var(--dsw-radius-sm)', outline: 'none',
+        background: 'transparent', color: 'var(--dsw-alias-label-secondary)',
+        font: 'inherit', fontSize: 13, lineHeight: '20px', cursor: 'pointer',
+        whiteSpace: 'nowrap',
       },
-      triggerText: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-      dot: { width: 5, height: 5, borderRadius: '50%', flex: '0 0 auto', background: 'var(--dsw-alias-brand-primary)' },
-      caret: { fontSize: 9, opacity: 0.7 },
-      menu: {
-        position: 'fixed', zIndex: 3200, padding: 4, borderRadius: 10,
-        border: '1px solid var(--dsw-alias-border-l2)',
+      triggerText: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+      triggerValue: { flex: '0 0 auto', opacity: 0.75 },
+      // The override marker: a state, not an error, so it uses the warn tone
+      // already reserved for "something to notice" in this product.
+      dot: {
+        width: 5, height: 5, borderRadius: '50%', flex: '0 0 auto',
+        background: 'var(--dsw-alias-state-warn-primary)',
+      },
+      // Elevated surface: same material as the shipped dropdowns (no border,
+      // the prominent elevation shadow and the l1 elevation stroke).
+      popover: {
+        position: 'fixed', zIndex: 1100, boxSizing: 'border-box',
+        padding: 4, borderRadius: 'var(--dsw-radius-md)',
+        border: 0,
+        '--dsw-elevation-stroke-color': 'var(--dsw-alias-border-l1)',
         background: 'var(--dsw-alias-bg-overlay)',
-        boxShadow: '0 12px 32px rgba(0,0,0,0.32)',
+        boxShadow: 'var(--dsw-elevation-prominent)',
         color: 'var(--dsw-alias-label-primary)', fontSize: 12,
-        maxHeight: '70vh', overflowY: 'auto',
+        maxHeight: 'min(70vh, 480px)', overflowY: 'auto',
       },
       header: {
         padding: '6px 8px 3px', fontSize: 10.5, letterSpacing: '0.04em',
@@ -270,13 +325,13 @@ window.__ModuleLoader__.load({
       rowCopy: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, flex: '1 1 auto' },
       rowLabel: { fontSize: 12.5, lineHeight: 1.4 },
       rowHint: { fontSize: 11, lineHeight: 1.4, color: 'var(--dsw-alias-label-secondary)' },
-      check: { flex: '0 0 auto', width: 12, color: 'var(--dsw-alias-brand-primary)' },
+      check: { flex: '0 0 auto', width: 12, color: 'var(--dsw-alias-label-primary)' },
       divider: { height: 1, margin: '4px 2px', background: 'var(--dsw-alias-border-l1)' },
       error: { padding: '4px 8px 6px', fontSize: 11, color: 'var(--dsw-alias-state-error-primary)' },
       note: { padding: '4px 8px 6px', fontSize: 10.5, lineHeight: 1.45, color: 'var(--dsw-alias-label-secondary)' },
       section: { display: 'flex', flexDirection: 'column', gap: 10, color: 'var(--dsw-alias-label-primary)' },
       card: {
-        border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 10,
+        border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
         background: 'var(--dsw-alias-bg-layer-1)', padding: 12,
         display: 'flex', flexDirection: 'column', gap: 14,
       },
@@ -284,14 +339,16 @@ window.__ModuleLoader__.load({
       chipRow: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 },
       chip: selected => ({
         padding: '4px 10px', borderRadius: 999, font: 'inherit', fontSize: 12, cursor: 'pointer',
-        border: `1px solid ${selected ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l1)'}`,
-        background: selected ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
-        color: selected ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-primary)',
+        border: `0.5px solid ${selected ? 'var(--dsw-alias-border-l2)' : 'var(--dsw-alias-border-l1)'}`,
+        background: selected ? 'var(--dsw-alias-interactive-bg-hover)' : 'transparent',
+        color: 'var(--dsw-alias-label-primary)',
+        fontWeight: selected ? 600 : 400,
       }),
       hint: { margin: '8px 0 0', fontSize: 11, lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary)' },
       link: {
         alignSelf: 'flex-start', padding: 0, border: 'none', background: 'transparent',
-        color: 'var(--dsw-alias-brand-primary)', font: 'inherit', fontSize: 11.5, cursor: 'pointer',
+        color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 11.5, cursor: 'pointer',
+        textDecoration: 'underline',
       },
       dock: { display: 'flex', flexDirection: 'column', gap: 2, padding: '2px 2px 4px' },
       dockButton: {
@@ -303,10 +360,7 @@ window.__ModuleLoader__.load({
         width: 6, height: 6, borderRadius: '50%', flex: '0 0 auto',
         background: 'var(--dsw-alias-state-warn-primary)',
       },
-      dockList: {
-        display: 'flex', flexDirection: 'column', gap: 1, alignItems: 'flex-start',
-        paddingLeft: 10,
-      },
+      dockList: { display: 'flex', flexDirection: 'column', gap: 1, alignItems: 'flex-start', paddingLeft: 10 },
       dockItem: {
         display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: '100%',
         padding: '2px 8px', borderRadius: 6, border: 'none', background: 'transparent',
@@ -323,21 +377,52 @@ window.__ModuleLoader__.load({
 
     /** Hover and focus treatment inline styles cannot express. */
     const STYLE_TEXT = `
-.${ROOT}-row:hover { background: var(--dsw-alias-bg-layer-2); }
-.${ROOT}-row:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
-.${ROOT}-trigger:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.${ROOT}-trigger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.${ROOT}-trigger:focus-visible { box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); }
+.${ROOT}-trigger:disabled { cursor: default; opacity: 0.6; }
+.${ROOT}-row:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.${ROOT}-row:focus-visible { box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); }
+.${ROOT}-chip:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.${ROOT}-chip:focus-visible { box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); }
 `
 
-    /** One menu row. */
+    const POPOVER_WIDTH = 296
+
+    /**
+     * Where the portalled popover goes.
+     *
+     * Measured height rather than a guess: the copy wraps differently per
+     * language, so a fixed estimate either overlaps the trigger or floats a
+     * large gap above it.
+     * @param rect - trigger rect.
+     * @param height - measured popover height, or 0 before the first paint.
+     * @returns fixed coordinates that keep the popover inside the viewport.
+     */
+    function placePopover(rect, height) {
+      const margin = 8
+      const width = Math.min(POPOVER_WIDTH, window.innerWidth - margin * 2)
+      const below = rect.bottom + 6
+      const flipUp = height > 0 && below + height > window.innerHeight - margin
+      const top = flipUp
+        ? Math.max(margin, rect.top - height - 6)
+        : Math.min(below, Math.max(margin, window.innerHeight - height - margin))
+      const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin))
+      return { top, left, width }
+    }
+
+    /** Stable empty projection value, so the hook never re-subscribes on absence. */
+    const EMPTY_ACTIVE = Object.freeze([])
+
+    /** One pickable row. */
     function Row({ selected, label, hint: rowHint, onClick, disabled }) {
       return h('button', {
         type: 'button',
         role: 'menuitemradio',
         'aria-checked': selected === true,
         className: `${ROOT}-row`,
-        disabled,
-        onClick,
-        style: { ...S.row, opacity: disabled ? 0.55 : 1 },
+        'aria-disabled': disabled === true ? true : undefined,
+        onClick: () => { if (disabled !== true) onClick() },
+        style: { ...S.row, opacity: disabled === true ? 0.55 : 1 },
       },
         h('span', { style: S.rowCopy },
           h('span', { style: S.rowLabel }, label),
@@ -345,65 +430,74 @@ window.__ModuleLoader__.load({
         h('span', { style: S.check, 'aria-hidden': true }, selected === true ? '✓' : ''))
     }
 
-    /**
-     * Anchor the portalled menu under its trigger, flipping up when the menu
-     * would leave the viewport. The composer card clips overflow, so the menu
-     * must render into the body at fixed coordinates.
-     */
-    function placeMenu(rect, height, width) {
-      const margin = 8
-      const flipUp = rect.bottom + 6 + height > window.innerHeight - margin
-      const top = flipUp ? Math.max(margin, rect.top - height - 6) : rect.bottom + 6
-      const left = Math.min(Math.max(margin, rect.left), window.innerWidth - width - margin)
-      return { top, left }
-    }
-
-    const MENU_WIDTH = 296
-    const MENU_HEIGHT = 430
-
-    /** Stable empty projection value, so the hook never re-subscribes on absence. */
-    const EMPTY_ACTIVE = Object.freeze([])
-
     /** The composer control: asking level and countdown, per session. */
     function makeTrigger(locale) {
       return function PacingTrigger(props) {
-        const localeId = useLocaleId(locale)
-        const copy = useMemo(() => copyFor(localeId), [localeId])
+        const activeLocale = useLocaleId(locale)
+        const copy = useMemo(() => copyFor(activeLocale), [activeLocale])
         const sessionId = props.sessionId === undefined ? undefined : String(props.sessionId)
         const pacing = usePacing(sessionId)
         const [open, setOpen] = useState(false)
-        const [placement, setPlacement] = useState({ top: 0, left: 0 })
+        const [placement, setPlacement] = useState({ top: 0, left: 0, width: POPOVER_WIDTH })
         const triggerRef = useRef(null)
-        const menuRef = useRef(null)
+        const popoverRef = useRef(null)
 
-        const state = pacing.state
-        const tier = isTier(state?.effective?.tier) ? state.effective.tier : 'balanced'
-        const wait = Number(state?.effective?.waitSeconds ?? 120)
-        const overridden = state?.effective?.sessionTier === true || state?.effective?.sessionWait === true
+        const data = pacing.entry.status === 'ready' ? pacing.entry.data : undefined
+        const tier = isTier(data?.effective?.tier) ? data.effective.tier : 'balanced'
+        const wait = Number(data?.effective?.waitSeconds ?? 120)
+        const overridden = data?.effective?.sessionTier === true || data?.effective?.sessionWait === true
         const tierCopy = copy.tiers[tier]
+
+        // A default is only a guess until the Host answers, so the trigger says
+        // so instead of presenting an unverified value as the current one.
+        const unavailable = pacing.entry.status === 'missing'
+        const failed = pacing.entry.status === 'error' || pacing.failure !== ''
+        const detail = pacing.failure !== '' ? pacing.failure : pacing.entry.detail
+        const label = data === undefined ? copy.control : `${copy.control} · ${tierCopy[0]}`
+        const stateText = unavailable ? copy.routeMissing
+          : failed ? `${copy.failed}${detail === undefined ? '' : `: ${detail}`}`
+            : undefined
 
         const openMenu = () => {
           const rect = triggerRef.current?.getBoundingClientRect()
-          if (rect !== undefined) setPlacement(placeMenu(rect, MENU_HEIGHT, MENU_WIDTH))
+          if (rect !== undefined) setPlacement(placePopover(rect, 0))
           setOpen(true)
-          void pacing.reload()
         }
+
+        // Measure after the first paint, then place from the real height.
+        useEffect(() => {
+          if (!open) return
+          const rect = triggerRef.current?.getBoundingClientRect()
+          const height = popoverRef.current?.offsetHeight ?? 0
+          if (rect !== undefined) setPlacement(placePopover(rect, height))
+        }, [open, copy])
 
         useEffect(() => {
           if (!open) return
+          popoverRef.current?.focus()
           const closeOutside = event => {
             if (triggerRef.current?.contains(event.target) === true) return
-            if (menuRef.current?.contains(event.target) === true) return
+            if (popoverRef.current?.contains(event.target) === true) return
             setOpen(false)
           }
           const onKey = event => {
-            if (event.key !== 'Escape') return
-            event.stopPropagation()
-            setOpen(false)
-            triggerRef.current?.focus()
+            if (event.key === 'Escape') {
+              event.stopPropagation()
+              setOpen(false)
+              triggerRef.current?.focus()
+              return
+            }
+            // Roving focus over the rows, so the popover is keyboard-operable.
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+            const rows = [...(popoverRef.current?.querySelectorAll(`.${ROOT}-row:not([aria-disabled="true"])`) ?? [])]
+            if (rows.length === 0) return
+            event.preventDefault()
+            const at = rows.indexOf(document.activeElement)
+            const next = at === -1
+              ? (event.key === 'ArrowDown' ? 0 : rows.length - 1)
+              : (at + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length
+            rows[next]?.focus()
           }
-          // A scroll inside the chat list would leave a fixed menu behind its
-          // trigger, so the menu closes rather than drifting.
           const onViewportChange = () => { setOpen(false) }
           document.addEventListener('mousedown', closeOutside)
           document.addEventListener('keydown', onKey, true)
@@ -417,71 +511,95 @@ window.__ModuleLoader__.load({
           }
         }, [open])
 
-        const chooseTier = useCallback(next => {
-          setOpen(false)
-          void pacing.apply({ scope: 'session', sessionId, tier: next })
-        }, [pacing, sessionId])
+        // A pick keeps the popover open: the two knobs are one decision, and a
+        // save failure has to stay visible where it happened.
+        const chooseTier = async next => {
+          if (next === tier && data?.effective?.sessionTier === true) return
+          // Picking the inherited value must not create a no-op override.
+          const inherited = next === (isTier(data?.global?.tier) ? data.global.tier : 'balanced')
+          await pacing.apply({ scope: 'session', sessionId, tier: inherited ? null : next })
+        }
 
-        const chooseWait = useCallback(next => {
-          setOpen(false)
-          void pacing.apply({ scope: 'session', sessionId, waitSeconds: next })
-        }, [pacing, sessionId])
+        const chooseWait = async next => {
+          const inherited = next === Number(data?.global?.waitSeconds ?? 120)
+          await pacing.apply({ scope: 'session', sessionId, waitSeconds: inherited ? null : next })
+        }
 
-        const followGlobal = useCallback(() => {
-          setOpen(false)
-          void pacing.apply({ scope: 'session', sessionId, tier: null, waitSeconds: null })
-        }, [pacing, sessionId])
+        const followGlobal = async () => {
+          await pacing.apply({ scope: 'session', sessionId, tier: null, waitSeconds: null })
+        }
 
         // Without a session there is nothing to scope an override to, so the
         // control hides rather than editing a value that would apply to nobody.
         const hidden = sessionId === undefined
-        const failure = pacing.error === 'route-missing' ? copy.routeMissing
-          : pacing.error !== '' ? `${copy.failed}: ${pacing.error}`
-            : undefined
+        const title = stateText ?? `${copy.triggerAria(tierCopy[0])} · ${waitLabel(wait, copy)}`
+        // A stored duration outside the offered choices still has to be visible.
+        const waitChoices = WAITS.includes(wait) ? WAITS : [...WAITS, wait].sort((a, b) => a - b)
 
         return h(React.Fragment, null,
           h('button', {
             ref: triggerRef,
             type: 'button',
             className: `${ROOT}-trigger`,
-            'aria-haspopup': 'menu',
+            'aria-haspopup': 'dialog',
             'aria-expanded': open,
             'aria-label': copy.triggerAria(tierCopy[0]),
-            title: `${copy.triggerAria(tierCopy[0])} · ${waitLabel(wait, copy)}`,
-            style: { ...S.trigger, display: hidden ? 'none' : 'inline-flex' },
+            'aria-invalid': failed ? true : undefined,
+            title,
+            style: {
+              ...S.trigger,
+              display: hidden ? 'none' : 'inline-flex',
+              color: failed ? 'var(--dsw-alias-state-error-primary)' : S.trigger.color,
+            },
             onClick: () => { if (open) setOpen(false); else openMenu() },
           },
-            h('span', { style: S.triggerText }, `${copy.control} · ${tierCopy[0]}`),
-            overridden ? h('span', { style: S.dot, 'aria-hidden': true }) : null,
-            h('span', { style: S.caret, 'aria-hidden': true }, '▾')),
+            h('span', { style: S.triggerText }, label),
+            h('span', { style: S.triggerValue }, waitLabel(wait, copy)),
+            overridden
+              ? h('span', { style: S.dot, 'aria-hidden': true, title: copy.overridden })
+              : null),
 
           open ? createPortal(h('div', {
-            ref: menuRef,
-            role: 'menu',
-            'aria-label': copy.menuAria,
-            style: { ...S.menu, top: placement.top, left: placement.left, width: MENU_WIDTH },
+            ref: popoverRef,
+            role: 'dialog',
+            tabIndex: -1,
+            'aria-label': copy.popoverAria,
+            className: ROOT,
+            style: {
+              ...S.popover,
+              top: placement.top,
+              left: placement.left,
+              width: placement.width,
+              outline: 'none',
+            },
           },
-            state === null
-              ? h('div', { style: S.note }, pacing.error === 'route-missing' ? copy.routeMissing : copy.loading)
-              : h(React.Fragment, null,
-                h('div', { style: S.header }, copy.levelHeader),
-                TIERS.map(id => h(Row, {
-                  key: `tier-${id}`,
-                  selected: tier === id,
-                  label: copy.tiers[id][0],
-                  hint: copy.tiers[id][1],
-                  disabled: pacing.busy,
-                  onClick: () => { chooseTier(id) },
-                })),
+            pacing.entry.status === 'loading'
+              ? h('div', { style: S.note }, copy.loading)
+              : null,
+            unavailable ? h('div', { style: S.error }, copy.routeMissing) : null,
+
+            pacing.entry.status === 'ready'
+              ? h(React.Fragment, null,
+                h('div', { style: S.header, id: `${ROOT}-level-header` }, copy.levelHeader),
+                h('div', { role: 'group', 'aria-labelledby': `${ROOT}-level-header` },
+                  TIERS.map(id => h(Row, {
+                    key: `tier-${id}`,
+                    selected: tier === id,
+                    label: copy.tiers[id][0],
+                    hint: copy.tiers[id][1],
+                    disabled: pacing.busy,
+                    onClick: () => { void chooseTier(id) },
+                  }))),
                 h('div', { style: S.divider }),
-                h('div', { style: S.header }, copy.waitHeader),
-                WAITS.map(seconds => h(Row, {
-                  key: `wait-${String(seconds)}`,
-                  selected: wait === seconds,
-                  label: waitLabel(seconds, copy),
-                  disabled: pacing.busy,
-                  onClick: () => { chooseWait(seconds) },
-                })),
+                h('div', { style: S.header, id: `${ROOT}-wait-header` }, copy.waitHeader),
+                h('div', { role: 'group', 'aria-labelledby': `${ROOT}-wait-header` },
+                  waitChoices.map(seconds => h(Row, {
+                    key: `wait-${String(seconds)}`,
+                    selected: wait === seconds,
+                    label: waitLabel(seconds, copy),
+                    disabled: pacing.busy,
+                    onClick: () => { void chooseWait(seconds) },
+                  }))),
                 overridden
                   ? h(React.Fragment, null,
                     h('div', { style: S.divider }),
@@ -490,42 +608,73 @@ window.__ModuleLoader__.load({
                       label: copy.followGlobal,
                       hint: copy.followGlobalHint,
                       disabled: pacing.busy,
-                      onClick: followGlobal,
+                      onClick: () => { void followGlobal() },
                     }))
                   : null,
-                h('div', { style: S.note }, copy.pendingNote)),
-            failure === undefined ? null : h('div', { style: S.error }, failure),
-            h('div', { style: S.note }, copy.sessionScope)), document.body) : null)
+                h('div', { style: S.note }, `${copy.pendingNote} ${copy.sessionScope}`))
+              : null,
+
+            failed
+              ? h('div', null,
+                h('div', { style: S.error }, `${copy.failed}${detail === undefined ? '' : `: ${detail}`}`),
+                h('button', {
+                  type: 'button',
+                  className: `${ROOT}-row`,
+                  style: { ...S.row, fontSize: 11.5 },
+                  onClick: () => { pacing.reload() },
+                }, copy.retry))
+              : null), document.body) : null)
       }
     }
 
     /** The settings section: the global defaults an override falls back to. */
     function makeSettings(locale) {
       return function PacingSettings() {
-        const localeId = useLocaleId(locale)
-        const copy = useMemo(() => copyFor(localeId), [localeId])
+        const activeLocale = useLocaleId(locale)
+        const copy = useMemo(() => copyFor(activeLocale), [activeLocale])
         const pacing = usePacing(undefined)
-        const state = pacing.state
-        const tier = isTier(state?.effective?.tier) ? state.effective.tier : 'balanced'
-        const wait = Number(state?.effective?.waitSeconds ?? 120)
-        const stored = state?.global ?? {}
+        const data = pacing.entry.status === 'ready' ? pacing.entry.data : undefined
+        const tier = isTier(data?.effective?.tier) ? data.effective.tier : 'balanced'
+        const wait = Number(data?.effective?.waitSeconds ?? 120)
+        const stored = data?.global ?? {}
         const hasStored = stored.tier !== undefined || stored.waitSeconds !== undefined
+        const failed = pacing.entry.status === 'error' || pacing.failure !== ''
+        const detail = pacing.failure !== '' ? pacing.failure : pacing.entry.detail
+        const unavailable = pacing.entry.status === 'missing'
 
         const choose = patch => { void pacing.apply({ scope: 'global', ...patch }) }
-        const failure = pacing.error === 'route-missing' ? copy.routeMissing
-          : pacing.error !== '' ? `${copy.failed}: ${pacing.error}`
-            : undefined
 
+        if (unavailable) {
+          return h('div', { className: ROOT, style: S.section },
+            h('p', { style: { ...S.hint, margin: 0 } }, copy.routeMissing))
+        }
+
+        // The controls stay mounted while an error is shown: replacing them
+        // would leave the section dead with no way to retry.
         return h('div', { className: ROOT, style: S.section },
           h('p', { style: { ...S.hint, margin: 0 } }, copy.settingsLead),
-          failure === undefined
-            ? h('div', { style: S.card },
+
+          failed
+            ? h('div', { style: { display: 'flex', gap: 10, alignItems: 'baseline' } },
+              h('span', { style: { ...S.hint, margin: 0, color: 'var(--dsw-alias-state-error-primary)' } },
+                `${copy.failed}${detail === undefined ? '' : `: ${detail}`}`),
+              h('button', {
+                type: 'button',
+                style: { ...S.link, color: 'var(--dsw-alias-label-secondary)' },
+                onClick: () => { pacing.reload() },
+              }, copy.retry))
+            : null,
+
+          data === undefined
+            ? h('p', { style: { ...S.hint, margin: 0 } }, copy.loading)
+            : h('div', { style: S.card },
               h('div', null,
                 h('h3', { style: S.groupTitle }, copy.settingsLevel),
-                h('div', { style: S.chipRow },
+                h('div', { role: 'group', 'aria-label': copy.settingsLevel, style: S.chipRow },
                   TIERS.map(id => h('button', {
                     key: id,
                     type: 'button',
+                    className: `${ROOT}-chip`,
                     'aria-pressed': tier === id,
                     disabled: pacing.busy,
                     style: S.chip(tier === id),
@@ -535,10 +684,11 @@ window.__ModuleLoader__.load({
                 h('p', { style: S.hint }, copy.tiers[tier][1])),
               h('div', null,
                 h('h3', { style: S.groupTitle }, copy.settingsWait),
-                h('div', { style: S.chipRow },
-                  WAITS.map(seconds => h('button', {
+                h('div', { role: 'group', 'aria-label': copy.settingsWait, style: S.chipRow },
+                  (WAITS.includes(wait) ? WAITS : [...WAITS, wait].sort((a, b) => a - b)).map(seconds => h('button', {
                     key: String(seconds),
                     type: 'button',
+                    className: `${ROOT}-chip`,
                     'aria-pressed': wait === seconds,
                     disabled: pacing.busy,
                     style: S.chip(wait === seconds),
@@ -552,8 +702,7 @@ window.__ModuleLoader__.load({
                   disabled: pacing.busy,
                   onClick: () => { choose({ tier: null, waitSeconds: null }) },
                 }, copy.settingsReset)
-                : null)
-            : h('p', { style: { ...S.hint, margin: 0, color: 'var(--dsw-alias-state-error-primary)' } }, failure))
+                : null))
       }
     }
 
@@ -562,25 +711,34 @@ window.__ModuleLoader__.load({
      *
      * The composer seat holds ONE request at a time, so a second question — or
      * the same one after its countdown ended — never gets a card of its own; it
-     * is reachable only through the `userQuestions` projection. This row is what
-     * makes that state visible and reversible, which is why a timed-out question
-     * does not quietly disappear behind a newer one.
+     * is reachable only through the `userQuestions` projection. This row makes
+     * that state visible and reversible.
+     *
+     * Only `continued` rows count: an `open` row is the card currently on
+     * screen, and counting it would claim the agent had moved on while the user
+     * is looking at the question.
      */
-    function makeDock(locale, panels) {
+    function makeDock(locale, resolvePanels) {
       return function UnansweredDock(props) {
-        const localeId = useLocaleId(locale)
-        const copy = useMemo(() => copyFor(localeId), [localeId])
+        const activeLocale = useLocaleId(locale)
+        const copy = useMemo(() => copyFor(activeLocale), [activeLocale])
         const sessionId = props.sessionId === undefined ? undefined : String(props.sessionId)
         const active = props.useProjection('userQuestions', view => view?.active ?? EMPTY_ACTIVE)
         const [open, setOpen] = useState(false)
         const [note, setNote] = useState('')
 
+        const waiting = useMemo(
+          () => active.filter(row => row.state === 'continued'),
+          [active],
+        )
+
         // Every hook above runs unconditionally; only the output is conditional.
-        if (sessionId === undefined || active.length === 0) return null
+        if (sessionId === undefined || waiting.length === 0) return null
 
         const reveal = callId => {
-          const shown = panels?.reveal(sessionId, callId) === true
-          setNote(shown ? copy.reopened : copy.reopenFailed)
+          const panels = resolvePanels()
+          const shown = panels?.reveal?.(sessionId, callId) === true
+          setNote(shown ? copy.reopened : copy.reopenUnavailable)
           if (shown) setOpen(false)
         }
 
@@ -594,11 +752,11 @@ window.__ModuleLoader__.load({
             onClick: () => { setOpen(value => !value); setNote('') },
           },
             h('span', { style: S.dockDot, 'aria-hidden': true }),
-            h('span', null, copy.unanswered(active.length)),
-            h('span', { style: S.caret, 'aria-hidden': true }, open ? '▴' : '▾')),
+            h('span', null, copy.unanswered(waiting.length)),
+            h('span', { 'aria-hidden': true, style: { fontSize: 9 } }, open ? '▴' : '▾')),
 
           open
-            ? h('div', { style: S.dockList }, active.map((row, index) => {
+            ? h('div', { style: S.dockList }, waiting.map((row, index) => {
               const first = row.questions?.[0]
               const label = first?.header ?? first?.question ?? String(row.callId)
               return h('button', {
@@ -623,11 +781,11 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         const Trigger = makeTrigger(ctx.locale)
         const Settings = makeSettings(ctx.locale)
-        // The question-card capability is optional: another browser, or a card
-        // the projection already closed, simply offers no reveal.
-        const panels = ctx.get('userQuestionPanels')
-        const Dock = makeDock(ctx.locale, panels)
-        // One stylesheet for both surfaces: the hover and focus rules that inline
+        // The question-card capability is optional and may be provided after
+        // this plugin applies, so it is resolved at each click rather than
+        // captured once — a cached miss would report the wrong cause.
+        const Dock = makeDock(ctx.locale, () => ctx.get('userQuestionPanels'))
+        // One stylesheet for all surfaces: the hover and focus rules that inline
         // styles cannot express. Inserted once and removed with this plugin's
         // effect, so disabling the plugin leaves no rule behind.
         ctx.effect(() => {
@@ -656,7 +814,7 @@ window.__ModuleLoader__.load({
         }, Settings))
 
         // Above the composer card: every question still answerable in this
-        // Session, including the ones the composer seat is not currently showing.
+        // Session that the composer seat is not currently showing.
         ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
           name: 'conversation.input.dock',
           id: 'question-pacing-unanswered',
