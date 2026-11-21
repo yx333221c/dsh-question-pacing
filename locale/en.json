@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Question pacing",
+    "description": "Make ask_user_question safe to use: its card counts down and returns pending instead of blocking forever, and a five-level asking control in the composer decides how freely the agent asks. Defaults are global, each session can override them.",
+    "detail": "docs/DETAIL.md"
+  }
+}

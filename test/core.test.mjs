@@ -1,0 +1,269 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  DEFAULT_TIER,
+  DEFAULT_WAIT_SECONDS,
+  MAX_WAIT_SECONDS,
+  MIN_WAIT_SECONDS,
+  STATE_VERSION,
+  TIERS,
+  WAIT_CHOICES,
+  applyPatch,
+  clampTier,
+  clampWaitSeconds,
+  hasOverride,
+  isEmptyScope,
+  isTier,
+  normalizeScope,
+  promptSection,
+  readState,
+  resolveSettings,
+  sessionKeyOf,
+  tierPolicy,
+  writeState,
+} from '../core.js'
+
+/** A state with one global value and one session override. */
+function seeded() {
+  const base = readState({ version: STATE_VERSION, global: { tier: 'often', waitSeconds: 300 } })
+  return applyPatch(base, { scope: 'session', sessionId: 's1', tier: 'minimal' })
+}
+
+test('the five levels are stable ids in ascending order', () => {
+  assert.deepEqual(TIERS, ['minimal', 'rarely', 'balanced', 'often', 'mandatory'])
+  assert.equal(DEFAULT_TIER, 'balanced')
+  assert.ok(TIERS.includes(DEFAULT_TIER), 'the default level is one of the levels')
+})
+
+test('isTier accepts only known ids', () => {
+  for (const id of TIERS) assert.equal(isTier(id), true, id)
+  for (const value of ['BALANCED', 'loud', '', null, undefined, 3, {}]) assert.equal(isTier(value), false, String(value))
+})
+
+test('clampTier falls back rather than throwing', () => {
+  assert.equal(clampTier('often'), 'often')
+  assert.equal(clampTier('nope'), DEFAULT_TIER)
+  assert.equal(clampTier('nope', 'minimal'), 'minimal')
+  assert.equal(clampTier('nope', 'also-nope'), DEFAULT_TIER, 'an invalid fallback returns the default')
+})
+
+test('the countdown choices are all within the accepted range', () => {
+  for (const seconds of WAIT_CHOICES) {
+    assert.equal(clampWaitSeconds(seconds), seconds, String(seconds))
+  }
+  assert.ok(WAIT_CHOICES.includes(DEFAULT_WAIT_SECONDS))
+})
+
+test('clampWaitSeconds rounds, coerces numeric strings and clamps', () => {
+  assert.equal(clampWaitSeconds(42.4), 42)
+  assert.equal(clampWaitSeconds('90'), 90)
+  assert.equal(clampWaitSeconds(' 90 '), 90)
+  assert.equal(clampWaitSeconds(1), MIN_WAIT_SECONDS, 'below the floor is raised')
+  assert.equal(clampWaitSeconds(1e9), MAX_WAIT_SECONDS, 'above the ceiling is lowered')
+  assert.equal(clampWaitSeconds('abc'), DEFAULT_WAIT_SECONDS)
+  assert.equal(clampWaitSeconds(undefined), DEFAULT_WAIT_SECONDS)
+  assert.equal(clampWaitSeconds(null), DEFAULT_WAIT_SECONDS)
+  assert.equal(clampWaitSeconds(Number.NaN), DEFAULT_WAIT_SECONDS)
+  assert.equal(clampWaitSeconds(Number.POSITIVE_INFINITY), DEFAULT_WAIT_SECONDS)
+})
+
+test('clampWaitSeconds honours a usable fallback', () => {
+  assert.equal(clampWaitSeconds('abc', 60), 60)
+  assert.equal(clampWaitSeconds(undefined, '300'), 300)
+  assert.equal(clampWaitSeconds(undefined, 'junk'), DEFAULT_WAIT_SECONDS)
+})
+
+test('normalizeScope keeps only known knobs', () => {
+  assert.deepEqual(normalizeScope({ tier: 'often', waitSeconds: 60 }), { tier: 'often', waitSeconds: 60 })
+  assert.deepEqual(normalizeScope({ tier: 'often', extra: 1 }), { tier: 'often' })
+  assert.deepEqual(normalizeScope({ waitSeconds: '45' }), { waitSeconds: 45 })
+  assert.equal(normalizeScope({ tier: 'bogus' }), undefined, 'an unknown level is not stored')
+  assert.equal(normalizeScope({}), undefined)
+  assert.equal(normalizeScope(null), undefined)
+  assert.equal(normalizeScope([]), undefined)
+  assert.equal(normalizeScope('often'), undefined)
+})
+
+test('an empty scope is one that overrides nothing', () => {
+  assert.equal(isEmptyScope(undefined), true)
+  assert.equal(isEmptyScope({}), true)
+  assert.equal(isEmptyScope({ tier: 'often' }), false)
+  assert.equal(isEmptyScope({ waitSeconds: 60 }), false)
+})
+
+test('sessionKeyOf accepts ids and rejects everything else', () => {
+  assert.equal(sessionKeyOf('abc'), 'abc')
+  assert.equal(sessionKeyOf('   '), undefined)
+  assert.equal(sessionKeyOf(''), undefined)
+  assert.equal(sessionKeyOf(7), '7')
+  assert.equal(sessionKeyOf(undefined), undefined)
+  assert.equal(sessionKeyOf({}), undefined)
+})
+
+test('readState on nothing configured yields defaults', () => {
+  for (const input of [undefined, null, 0, 'text', [], { sessions: 'nope' }, { global: [] }]) {
+    const state = readState(input)
+    assert.equal(state.version, STATE_VERSION)
+    assert.deepEqual(state.global, {})
+    assert.equal(state.sessions.size, 0)
+  }
+})
+
+test('readState keeps usable sessions and drops empty ones', () => {
+  const state = readState({
+    version: STATE_VERSION,
+    sessions: {
+      a: { tier: 'often' },
+      b: { tier: 'nope' },
+      c: { waitSeconds: 30 },
+    },
+  })
+  assert.deepEqual([...state.sessions.keys()].sort(), ['a', 'c'])
+  assert.deepEqual(state.sessions.get('c'), { waitSeconds: 30 })
+})
+
+test('readState ignores an older version but still reads its data', () => {
+  const state = readState({ version: 1, global: { tier: 'minimal' }, sessions: { s: { tier: 'often' } } })
+  assert.equal(state.version, STATE_VERSION)
+  assert.deepEqual(state.global, { tier: 'minimal' })
+  assert.deepEqual(state.sessions.get('s'), { tier: 'often' })
+})
+
+test('writeState omits empty scopes and round-trips', () => {
+  const state = seeded()
+  const serialized = writeState(state)
+  assert.deepEqual(serialized.global, { tier: 'often', waitSeconds: 300 })
+  assert.deepEqual(serialized.sessions, { s1: { tier: 'minimal' } })
+
+  const restored = readState(serialized)
+  assert.deepEqual(restored.global, state.global)
+  assert.deepEqual(restored.sessions.get('s1'), state.sessions.get('s1'))
+})
+
+test('writeState writes no global key when nothing is configured', () => {
+  const serialized = writeState(readState(undefined))
+  assert.equal('global' in serialized, false)
+  assert.deepEqual(serialized.sessions, {})
+})
+
+test('resolveSettings layers session over global per knob', () => {
+  const state = seeded()
+  const merged = resolveSettings(state, 's1')
+  assert.equal(merged.tier, 'minimal', 'the session level wins')
+  assert.equal(merged.waitSeconds, 300, 'an unset countdown follows the global value')
+  assert.equal(merged.sessionTier, true)
+  assert.equal(merged.sessionWait, false)
+
+  const other = resolveSettings(state, 's2')
+  assert.equal(other.tier, 'often')
+  assert.equal(other.sessionTier, false)
+})
+
+test('resolveSettings falls back to defaults with nothing configured', () => {
+  const resolved = resolveSettings(readState(undefined), 'unknown')
+  assert.equal(resolved.tier, DEFAULT_TIER)
+  assert.equal(resolved.waitSeconds, DEFAULT_WAIT_SECONDS)
+  assert.equal(resolved.sessionTier, false)
+  assert.equal(resolved.sessionWait, false)
+})
+
+test('resolveSettings tolerates a missing session id', () => {
+  const state = seeded()
+  const resolved = resolveSettings(state, undefined)
+  assert.equal(resolved.tier, 'often', 'no session reads the global layer')
+  assert.equal(resolved.sessionTier, false)
+})
+
+test('hasOverride reports only real session overrides', () => {
+  const state = seeded()
+  assert.equal(hasOverride(state, 's1'), true)
+  assert.equal(hasOverride(state, 's2'), false)
+  assert.equal(hasOverride(state, undefined), false)
+})
+
+test('applyPatch sets a session override without touching other sessions', () => {
+  const state = applyPatch(seeded(), { scope: 'session', sessionId: 's2', waitSeconds: 60 })
+  assert.deepEqual(state.sessions.get('s1'), { tier: 'minimal' })
+  assert.deepEqual(state.sessions.get('s2'), { waitSeconds: 60 })
+})
+
+test('applyPatch leaves the knob it did not name alone', () => {
+  const state = applyPatch(seeded(), { scope: 'session', sessionId: 's1', waitSeconds: 30 })
+  assert.deepEqual(state.sessions.get('s1'), { tier: 'minimal', waitSeconds: 30 })
+})
+
+test('applyPatch with null clears one knob and keeps the other', () => {
+  const twice = applyPatch(seeded(), { scope: 'session', sessionId: 's1', waitSeconds: 30 })
+  const cleared = applyPatch(twice, { scope: 'session', sessionId: 's1', tier: null })
+  assert.deepEqual(cleared.sessions.get('s1'), { waitSeconds: 30 })
+})
+
+test('clearing every knob drops the session entry entirely', () => {
+  const state = applyPatch(seeded(), { scope: 'session', sessionId: 's1', tier: null })
+  assert.equal(state.sessions.has('s1'), false, 'the session falls back to the global layer')
+  assert.equal(resolveSettings(state, 's1').tier, 'often')
+})
+
+test('applyPatch on the global layer writes the defaults', () => {
+  const state = applyPatch(readState(undefined), { scope: 'global', tier: 'mandatory', waitSeconds: 60 })
+  assert.deepEqual(state.global, { tier: 'mandatory', waitSeconds: 60 })
+  assert.equal(resolveSettings(state, 'anything').tier, 'mandatory')
+})
+
+test('clearing the global layer removes both keys', () => {
+  const state = applyPatch(seeded(), { scope: 'global', tier: null, waitSeconds: null })
+  assert.deepEqual(state.global, {})
+  assert.deepEqual(writeState(state).global, undefined)
+})
+
+test('applyPatch ignores an unusable patch', () => {
+  const before = seeded()
+  assert.equal(applyPatch(before, null), before)
+  assert.equal(applyPatch(before, undefined), before)
+  assert.equal(applyPatch(before, 'nope'), before)
+  assert.equal(applyPatch(before, { scope: 'session', tier: 'often' }), before, 'a session patch needs a session')
+  const unchanged = applyPatch(before, { scope: 'session', sessionId: 's1', tier: 'bogus' })
+  assert.deepEqual(unchanged.sessions.get('s1'), { tier: 'minimal' }, 'an unknown level is not written')
+})
+
+test('applyPatch does not mutate the state it was given', () => {
+  const before = seeded()
+  const snapshot = JSON.stringify(writeState(before))
+  applyPatch(before, { scope: 'session', sessionId: 's1', tier: 'mandatory' })
+  assert.equal(JSON.stringify(writeState(before)), snapshot)
+})
+
+test('applyPatch clamps an out-of-range countdown', () => {
+  const state = applyPatch(readState(undefined), { scope: 'global', waitSeconds: 1 })
+  assert.equal(state.global.waitSeconds, MIN_WAIT_SECONDS)
+})
+
+test('every level has policy text that names it', () => {
+  for (const tier of TIERS) {
+    const text = tierPolicy(tier)
+    assert.ok(text.length > 60, `${tier} has a substantive policy`)
+    assert.match(text, /ask/i, `${tier} policy talks about asking`)
+  }
+})
+
+test('an unknown level falls back to the middle policy', () => {
+  assert.equal(tierPolicy('bogus'), tierPolicy(DEFAULT_TIER))
+})
+
+test('the prompt section states the countdown and the pending contract', () => {
+  const text = promptSection('balanced', 90)
+  assert.match(text, /ask_user_question/)
+  assert.match(text, /90s/, 'the effective countdown is published')
+  assert.match(text, /pending/)
+  assert.match(text, /ask_user_question is safe to call|never blocks/)
+})
+
+test('the prompt section embeds the level policy', () => {
+  const text = promptSection('mandatory', 120)
+  assert.ok(text.includes(tierPolicy('mandatory')))
+})
+
+test('the prompt section clamps a nonsense countdown instead of printing it', () => {
+  assert.match(promptSection('balanced', 'junk'), /120s/)
+  assert.match(promptSection('balanced', 1), /10s/)
+})
