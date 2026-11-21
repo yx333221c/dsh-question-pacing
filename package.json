@@ -1,6 +1,6 @@
 {
   "name": "@yx333221c/dsh-question-pacing",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Make ask_user_question safe to use: a configurable countdown that returns pending instead of blocking, an asking-level control in the composer, and a prompt policy that publishes both.",
   "exports": {
@@ -17,6 +17,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
+    "test/*.test.mjs",
     "icon.svg"
   ],
   "scripts": {
@@ -28,11 +29,15 @@
   },
   "license": "MIT",
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
     }
   }
 }
