@@ -403,7 +403,6 @@ window.__ModuleLoader__.load({
             : undefined
 
         return h(React.Fragment, null,
-          h('style', null, STYLE_TEXT),
           h('button', {
             ref: triggerRef,
             type: 'button',
@@ -481,7 +480,6 @@ window.__ModuleLoader__.load({
             : undefined
 
         return h('div', { className: ROOT, style: S.section },
-          h('style', null, STYLE_TEXT),
           h('p', { style: { ...S.hint, margin: 0 } }, copy.settingsLead),
           failure === undefined
             ? h('div', { style: S.card },
@@ -527,6 +525,16 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         const Trigger = makeTrigger(ctx.locale)
         const Settings = makeSettings(ctx.locale)
+        // One stylesheet for both surfaces: the hover and focus rules that inline
+        // styles cannot express. Inserted once and removed with this plugin's
+        // effect, so disabling the plugin leaves no rule behind.
+        ctx.effect(() => {
+          const element = document.createElement('style')
+          element.dataset.questionPacing = ''
+          element.textContent = STYLE_TEXT
+          document.head.append(element)
+          return () => { element.remove() }
+        }, 'question-pacing: styles')
         const label = () => copyFor(safeLocale(ctx.locale)).control
 
         // Composer tool row: this session's override.
