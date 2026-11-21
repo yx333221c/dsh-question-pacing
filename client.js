@@ -311,7 +311,9 @@ window.__ModuleLoader__.load({
         background: 'var(--dsw-alias-bg-overlay)',
         boxShadow: 'var(--dsw-elevation-prominent)',
         color: 'var(--dsw-alias-label-primary)', fontSize: 12,
-        maxHeight: 'min(70vh, 480px)', overflowY: 'auto',
+        // Tall enough that the wrapped zh hints do not force scrolling; the
+        // scroll below is the fallback on a short viewport, not the norm.
+        maxHeight: 'min(78vh, 580px)', overflowY: 'auto',
       },
       header: {
         padding: '6px 8px 3px', fontSize: 10.5, letterSpacing: '0.04em',
@@ -351,16 +353,25 @@ window.__ModuleLoader__.load({
         textDecoration: 'underline',
       },
       dock: { display: 'flex', flexDirection: 'column', gap: 2, padding: '2px 2px 4px' },
+      // A bordered chip, not bare text: it has to read as a control, and it
+      // has to hold that shape over the chat body it floats above.
       dockButton: {
         display: 'inline-flex', alignSelf: 'flex-start', alignItems: 'center', gap: 6,
-        padding: '3px 8px', borderRadius: 999, border: 'none', background: 'transparent',
-        color: 'var(--dsw-alias-label-secondary)', font: 'inherit', fontSize: 11.5, cursor: 'pointer',
+        padding: '2px 10px', borderRadius: 999,
+        border: '0.5px solid var(--dsw-alias-border-l2)',
+        background: 'var(--dsw-alias-bg-layer-1)',
+        color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 11.5,
+        lineHeight: '18px', cursor: 'pointer',
       },
       dockDot: {
         width: 6, height: 6, borderRadius: '50%', flex: '0 0 auto',
         background: 'var(--dsw-alias-state-warn-primary)',
       },
-      dockList: { display: 'flex', flexDirection: 'column', gap: 1, alignItems: 'flex-start', paddingLeft: 10 },
+      dockList: {
+        display: 'flex', flexDirection: 'column', gap: 1, alignItems: 'flex-start',
+        paddingLeft: 10,
+        borderLeft: '0.5px solid var(--dsw-alias-border-l1)', marginLeft: 10,
+      },
       dockItem: {
         display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: '100%',
         padding: '2px 8px', borderRadius: 6, border: 'none', background: 'transparent',
@@ -498,7 +509,14 @@ window.__ModuleLoader__.load({
               : (at + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length
             rows[next]?.focus()
           }
-          const onViewportChange = () => { setOpen(false) }
+          const onViewportChange = event => {
+            // A scroll INSIDE the popover must not close it: the list is
+            // taller than the popover, so drag-scrolling the thumb or the
+            // wheel is the normal way to reach the lower rows. Only a scroll
+            // of an outer box would leave a fixed popover behind its trigger.
+            if (event?.target instanceof Node && popoverRef.current?.contains(event.target) === true) return
+            setOpen(false)
+          }
           document.addEventListener('mousedown', closeOutside)
           document.addEventListener('keydown', onKey, true)
           window.addEventListener('resize', onViewportChange)
