@@ -55,6 +55,10 @@ to request a genuinely blocking wait.
 
 Requires DSH `0.2.2-rc.5` or newer (the `engines.dsh` lower bound).
 
+Published on both channels: [`@yx333221c/dsh-question-pacing`](https://www.npmjs.com/package/@yx333221c/dsh-question-pacing)
+on npm, and [yx333221c/dsh-question-pacing](https://github.com/yx333221c/dsh-question-pacing)
+on GitHub.
+
 The desktop app is the host on this machine and has **no `dsh` CLI on `PATH`**,
 so the app route below is the one that works there.
 

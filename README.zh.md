@@ -33,6 +33,9 @@
 
 需要 DSH `0.2.2-rc.5` 或更新版本（即 `engines.dsh` 下限）。
 
+两个渠道都已发布：[npm 上的 `@yx333221c/dsh-question-pacing`](https://www.npmjs.com/package/@yx333221c/dsh-question-pacing)，
+以及 [GitHub 上的 yx333221c/dsh-question-pacing](https://github.com/yx333221c/dsh-question-pacing)。
+
 本机以桌面应用为宿主，**`PATH` 上没有 `dsh` CLI**，所以请用下面的应用内方式。
 
 ### 通过应用安装（桌面版，当前 profile）

@@ -1,6 +1,6 @@
 {
   "name": "@yx333221c/dsh-question-pacing",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "Make ask_user_question safe to use: a configurable countdown that returns pending instead of blocking, an asking-level control in the composer, and a prompt policy that publishes both.",
   "exports": {
