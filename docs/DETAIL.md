@@ -139,6 +139,39 @@ without reinstalling anything.
   runs as a nested sub-call; the projection handles that case
   (`dsh-user-questions/src/projection.ts`, PTC branch), but this plugin was
   exercised against the native executor only.
+- **One card at a time.** The composer seat renders one question; a second
+  question, or a timed-out one, has no card of its own until the first is
+  answered or closed. The dock row above the composer is what keeps them
+  reachable, and it lists only `continued` rows — an `open` row is the card
+  already on screen.
+
+## What a UI review changed
+
+An independent UX review of the first build found real defects. The ones that
+were fixed, because each was visible to a user rather than a matter of taste:
+
+| Finding | Fix |
+|---|---|
+| A failed save closed the popover and left the old label, so the click looked like a no-op | The popover stays open through the write; the failure is shown where the click happened, with a retry |
+| The countdown never appeared on the trigger, so a successful pick changed nothing visible | The trigger shows level **and** duration |
+| The popover could not be operated by keyboard: focus never entered it | It takes focus on open, Arrow keys rove the rows, Escape returns focus to the trigger, and the rows are two labelled `role="group"` blocks |
+| `Never ask` / `总是问` overstated what the prompt actually says | Labels now match `tierPolicy()` exactly (`Only when asked`, `Ask at every step`), and the `mandatory` policy was narrowed to "every step that changes the result" so the two agree |
+| The composer chip was a bordered 12px pill among borderless 13px chips | It now uses the sibling chips' metrics (28px, 13/20, `--dsw-radius-sm`, `--dsw-alias-interactive-bg-hover`) |
+| The menu paired a border with an elevation shadow, and the selected chip's fill was invisible in the light theme (`bg-layer-2` equals `bg-layer-1` there) | Borderless surface with `--dsw-elevation-prominent` and the `--dsw-elevation-stroke-color` token; selection reads through `interactive-bg-hover` |
+| A 404 was explained only *inside* the menu, twice, while the trigger looked healthy | The trigger takes an error tone with the reason in its tooltip; the message appears once |
+| A settings save error replaced the whole card, leaving no way to retry | The card stays mounted, the error sits above it, and Retry refetches |
+| A global change never reached a mounted composer control | Both surfaces now read one shared store, and every write refetches the keys already loaded |
+| The flip-up decision used a guessed popover height | It measures the real height after the first paint |
+| The dock counted `open` rows, claiming the agent had moved on while its card was on screen | It counts `continued` rows only |
+| An overridden toolbar marker was an `aria-hidden` dot with no accessible name | The dot keeps its visual role and the trigger's tooltip names the state |
+
+Two review suggestions were **not** taken, because the tokens it named do not
+exist in this installation: `--dsw-radius-md` is real (`12px` in
+`dsh-client-ui-theme/src/styles/base.css`) but `--dsw-radius-sm` is the one the
+sibling chips use (`8px`), and there is no `--dsw-focus-ring-color` definition
+in the shipped CSS — the sibling chips fall back through exactly the same
+`var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary))` form, so
+this plugin does too.
 
 ## Files
 
@@ -146,5 +179,5 @@ without reinstalling anything.
 |---|---|
 | `core.js` | Pure state, resolution, prompt text — the only unit-tested module |
 | `index.js` | Host half: scoped tool + section, `agent/created` wiring, HTTP route |
-| `client.js` | Browser half: composer level control, settings section |
+| `client.js` | Browser half: shared store, composer control, settings section, dock row |
 | `test/core.test.mjs` | 32 tests over `core.js` |
