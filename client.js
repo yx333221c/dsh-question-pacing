@@ -64,6 +64,10 @@ window.__ModuleLoader__.load({
         settingsReset: 'Clear the defaults',
         minute: 'min',
         second: 's',
+        unanswered: count => `${String(count)} unanswered question${count === 1 ? '' : 's'}`,
+        unansweredHint: 'The agent has moved on. Click to reopen the card and answer.',
+        reopened: 'Reopened this question.',
+        reopenFailed: 'That card is no longer open in this page.',
       },
       zh: {
         control: '提问',
@@ -93,6 +97,10 @@ window.__ModuleLoader__.load({
         settingsReset: '清除默认设置',
         minute: '分钟',
         second: '秒',
+        unanswered: count => `${String(count)} 组未回复的问题`,
+        unansweredHint: 'agent 已经先继续工作了。点一下重新打开卡片回答。',
+        reopened: '已重新打开这个问题。',
+        reopenFailed: '这张卡片在本页已经不再打开。',
       },
     }
 
@@ -285,6 +293,32 @@ window.__ModuleLoader__.load({
         alignSelf: 'flex-start', padding: 0, border: 'none', background: 'transparent',
         color: 'var(--dsw-alias-brand-primary)', font: 'inherit', fontSize: 11.5, cursor: 'pointer',
       },
+      dock: { display: 'flex', flexDirection: 'column', gap: 2, padding: '2px 2px 4px' },
+      dockButton: {
+        display: 'inline-flex', alignSelf: 'flex-start', alignItems: 'center', gap: 6,
+        padding: '3px 8px', borderRadius: 999, border: 'none', background: 'transparent',
+        color: 'var(--dsw-alias-label-secondary)', font: 'inherit', fontSize: 11.5, cursor: 'pointer',
+      },
+      dockDot: {
+        width: 6, height: 6, borderRadius: '50%', flex: '0 0 auto',
+        background: 'var(--dsw-alias-state-warn-primary)',
+      },
+      dockList: {
+        display: 'flex', flexDirection: 'column', gap: 1, alignItems: 'flex-start',
+        paddingLeft: 10,
+      },
+      dockItem: {
+        display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: '100%',
+        padding: '2px 8px', borderRadius: 6, border: 'none', background: 'transparent',
+        color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 11.5, cursor: 'pointer',
+        textAlign: 'left',
+      },
+      dockIndex: {
+        flex: '0 0 auto', minWidth: 14, fontSize: 10.5, textAlign: 'right',
+        color: 'var(--dsw-alias-label-secondary)',
+      },
+      dockItemText: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+      dockNote: { paddingLeft: 10, fontSize: 10.5, color: 'var(--dsw-alias-label-secondary)' },
     }
 
     /** Hover and focus treatment inline styles cannot express. */
@@ -326,6 +360,9 @@ window.__ModuleLoader__.load({
 
     const MENU_WIDTH = 296
     const MENU_HEIGHT = 430
+
+    /** Stable empty projection value, so the hook never re-subscribes on absence. */
+    const EMPTY_ACTIVE = Object.freeze([])
 
     /** The composer control: asking level and countdown, per session. */
     function makeTrigger(locale) {
@@ -520,11 +557,76 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * The dock entry that keeps unanswered questions visible.
+     *
+     * The composer seat holds ONE request at a time, so a second question — or
+     * the same one after its countdown ended — never gets a card of its own; it
+     * is reachable only through the `userQuestions` projection. This row is what
+     * makes that state visible and reversible, which is why a timed-out question
+     * does not quietly disappear behind a newer one.
+     */
+    function makeDock(locale, panels) {
+      return function UnansweredDock(props) {
+        const localeId = useLocaleId(locale)
+        const copy = useMemo(() => copyFor(localeId), [localeId])
+        const sessionId = props.sessionId === undefined ? undefined : String(props.sessionId)
+        const active = props.useProjection('userQuestions', view => view?.active ?? EMPTY_ACTIVE)
+        const [open, setOpen] = useState(false)
+        const [note, setNote] = useState('')
+
+        // Every hook above runs unconditionally; only the output is conditional.
+        if (sessionId === undefined || active.length === 0) return null
+
+        const reveal = callId => {
+          const shown = panels?.reveal(sessionId, callId) === true
+          setNote(shown ? copy.reopened : copy.reopenFailed)
+          if (shown) setOpen(false)
+        }
+
+        return h('div', { style: S.dock },
+          h('button', {
+            type: 'button',
+            className: `${ROOT}-row`,
+            'aria-expanded': open,
+            title: copy.unansweredHint,
+            style: S.dockButton,
+            onClick: () => { setOpen(value => !value); setNote('') },
+          },
+            h('span', { style: S.dockDot, 'aria-hidden': true }),
+            h('span', null, copy.unanswered(active.length)),
+            h('span', { style: S.caret, 'aria-hidden': true }, open ? '▴' : '▾')),
+
+          open
+            ? h('div', { style: S.dockList }, active.map((row, index) => {
+              const first = row.questions?.[0]
+              const label = first?.header ?? first?.question ?? String(row.callId)
+              return h('button', {
+                key: String(row.callId),
+                type: 'button',
+                className: `${ROOT}-row`,
+                style: S.dockItem,
+                title: first?.question ?? String(row.callId),
+                onClick: () => { reveal(row.callId) },
+              },
+                h('span', { style: S.dockIndex }, String(index + 1)),
+                h('span', { style: S.dockItemText }, String(label)))
+            }))
+            : null,
+
+          note === '' ? null : h('div', { style: S.dockNote }, note))
+      }
+    }
+
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
         const Trigger = makeTrigger(ctx.locale)
         const Settings = makeSettings(ctx.locale)
+        // The question-card capability is optional: another browser, or a card
+        // the projection already closed, simply offers no reveal.
+        const panels = ctx.get('userQuestionPanels')
+        const Dock = makeDock(ctx.locale, panels)
         // One stylesheet for both surfaces: the hover and focus rules that inline
         // styles cannot express. Inserted once and removed with this plugin's
         // effect, so disabling the plugin leaves no rule behind.
@@ -552,6 +654,15 @@ window.__ModuleLoader__.load({
           order: 55,
           label: () => copyFor(safeLocale(ctx.locale)).settingsTitle,
         }, Settings))
+
+        // Above the composer card: every question still answerable in this
+        // Session, including the ones the composer seat is not currently showing.
+        ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+          name: 'conversation.input.dock',
+          id: 'question-pacing-unanswered',
+          order: 30,
+          label,
+        }, Dock))
       },
     }
   },
