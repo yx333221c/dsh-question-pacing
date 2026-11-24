@@ -13,11 +13,13 @@ import {
   clampTier,
   clampWaitSeconds,
   hasOverride,
+  hasPin,
   invalidatesPrompt,
   isEmptyScope,
   isTier,
   needsCacheWarning,
   normalizeScope,
+  pinSession,
   promptSection,
   readState,
   resolveSettings,
@@ -301,12 +303,97 @@ test('the prompt section clamps a nonsense countdown instead of printing it', ()
 })
 
 /* ------------------------------------------------------------------ *
- * Cache-reset warning
- *
- * Changing the injected section mid-session rewrites the request prefix, so
- * the cache misses and the step re-reads what it had cached. The warning is
- * only worth showing when the write actually moves that text.
+ * Pinning: a global change must not reach into a running session
  * ------------------------------------------------------------------ */
+
+test('an unpinned session follows the global layer live', () => {
+  const state = applyPatch(readState(undefined), { scope: 'global', tier: 'mandatory' })
+  assert.equal(resolveSettings(state, 'live').tier, 'mandatory')
+})
+
+test('a pinned session keeps its own values when the global default changes', () => {
+  let state = readState(undefined)
+  state = pinSession(state, 'live', resolveSettings(state, 'live'))
+  assert.equal(hasPin(state, 'live'), true)
+
+  state = applyPatch(state, { scope: 'global', tier: 'mandatory', waitSeconds: 600 })
+  const live = resolveSettings(state, 'live')
+  assert.equal(live.tier, 'balanced', 'the running session is unchanged')
+  assert.equal(live.waitSeconds, 120)
+  assert.equal(live.pinned, true)
+})
+
+test('a session created after the change takes the new global value', () => {
+  let state = readState(undefined)
+  state = pinSession(state, 'live', resolveSettings(state, 'live'))
+  state = applyPatch(state, { scope: 'global', tier: 'mandatory', waitSeconds: 600 })
+
+  const fresh = resolveSettings(state, 'created-later')
+  assert.equal(fresh.tier, 'mandatory')
+  assert.equal(fresh.waitSeconds, 600)
+  assert.equal(fresh.pinned, false)
+})
+
+test('pinning twice keeps the first value', () => {
+  let state = readState(undefined)
+  state = pinSession(state, 'live', { tier: 'balanced', waitSeconds: 120 })
+  state = applyPatch(state, { scope: 'global', tier: 'often' })
+  state = pinSession(state, 'live', { tier: 'often', waitSeconds: 120 })
+  assert.equal(resolveSettings(state, 'live').tier, 'balanced', 'the later pin does not overwrite')
+})
+
+test('an explicit session override still beats the pin', () => {
+  let state = readState(undefined)
+  state = pinSession(state, 'live', resolveSettings(state, 'live'))
+  state = applyPatch(state, { scope: 'session', sessionId: 'live', tier: 'minimal' })
+  assert.equal(resolveSettings(state, 'live').tier, 'minimal', 'a deliberate change wins over the pin')
+  assert.equal(resolveSettings(state, 'live').sessionTier, true)
+})
+
+test('pinSession ignores an unusable session id or empty values', () => {
+  const state = readState(undefined)
+  // An unusable id is returned untouched (same reference, no work done).
+  assert.equal(pinSession(state, undefined, { tier: 'often' }), state)
+  assert.equal(pinSession(state, '   ', { tier: 'often' }), state)
+  // Empty or unusable VALUES leave the state semantically unchanged: no pin.
+  for (const values of [{}, undefined, { tier: 'bogus' }, { waitSeconds: 'zzz' }]) {
+    const next = pinSession(state, 'live', values)
+    assert.equal(hasPin(next, 'live'), false, `values ${JSON.stringify(values)} must not pin`)
+    assert.equal(next.sessions.has('live'), false)
+  }
+})
+
+test('a pin survives a write/read round trip', () => {
+  let state = readState(undefined)
+  state = pinSession(state, 'live', { tier: 'rarely', waitSeconds: 60 })
+  const restored = readState(JSON.parse(JSON.stringify(writeState(state))))
+  const resolved = resolveSettings(restored, 'live')
+  assert.equal(resolved.tier, 'rarely')
+  assert.equal(resolved.waitSeconds, 60)
+  assert.equal(resolved.pinned, true)
+})
+
+test('a scope holding only a pin is not empty', () => {
+  assert.equal(isEmptyScope({ pin: { tier: 'often' } }), false)
+})
+
+test('a session with both a pin and an override keeps them separate', () => {
+  let state = readState({ version: STATE_VERSION, global: { tier: 'often' } })
+  state = pinSession(state, 'live', { tier: 'often', waitSeconds: 120 })
+  state = applyPatch(state, { scope: 'session', sessionId: 'live', waitSeconds: 300 })
+  const stored = state.sessions.get('live')
+  assert.deepEqual(stored.pin, { tier: 'often', waitSeconds: 120 }, 'the pin is untouched')
+  assert.equal(stored.waitSeconds, 300, 'the override is separate')
+  assert.equal(resolveSettings(state, 'live').waitSeconds, 300)
+})
+
+test('a garbage pin is discarded rather than trusted', () => {
+  for (const bad of ['x', 42, [], {}, { tier: 'bogus' }, { waitSeconds: 'zzz' }]) {
+    const state = readState({ version: STATE_VERSION, sessions: { s: { pin: bad } } })
+    const stored = state.sessions.get('s')
+    assert.equal(stored?.pin, undefined, `pin ${JSON.stringify(bad)} must not be stored`)
+  }
+})
 
 test('a different tier or countdown invalidates the prompt', () => {
   const before = { tier: 'balanced', waitSeconds: 120 }

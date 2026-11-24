@@ -153,7 +153,25 @@ export function normalizeScope(value) {
   // Only a real boolean is stored: `warn` is a preference, and a corrupted
   // value must fall back to the default rather than to `false`.
   if (typeof value.warnOnCacheReset === 'boolean') scope.warnOnCacheReset = value.warnOnCacheReset
+  // `pin` freezes what a session resolved to, so a later global change cannot
+  // reach into a running conversation. It is read but never merged away.
+  const pin = normalizePin(value.pin)
+  if (pin !== undefined) scope.pin = pin
   return Object.keys(scope).length === 0 ? undefined : scope
+}
+
+/**
+ * Read one session's pinned starting values.
+ * @param value - candidate pin object.
+ * @returns `{tier?, waitSeconds?}`, or undefined when it pins nothing.
+ */
+function normalizePin(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const pin = {}
+  if (isTier(value.tier)) pin.tier = value.tier
+  const seconds = toSeconds(value.waitSeconds)
+  if (seconds !== undefined) pin.waitSeconds = clampRange(seconds)
+  return Object.keys(pin).length === 0 ? undefined : pin
 }
 
 /**
@@ -163,7 +181,8 @@ export function normalizeScope(value) {
  */
 export function isEmptyScope(scope) {
   return scope === undefined
-    || (scope.tier === undefined && scope.waitSeconds === undefined && scope.warnOnCacheReset === undefined)
+    || (scope.tier === undefined && scope.waitSeconds === undefined
+      && scope.warnOnCacheReset === undefined && scope.pin === undefined)
 }
 
 /**
@@ -233,17 +252,36 @@ export function writeState(state) {
  * @param sessionId - session identity, or undefined for the global view.
  * @returns the effective values plus whether each came from the session.
  */
+/**
+ * Resolve the effective knobs for one session.
+ *
+ * A session that stores an override uses it. A session that stores a `pin`
+ * keeps the values it resolved to when it was pinned, so a later change to the
+ * global defaults does not reach back and alter a conversation already in
+ * flight — the global layer is the starting point for new sessions, not a
+ * lever over running ones.
+ *
+ * @param state - current state.
+ * @param sessionId - session identity, or undefined for the global view.
+ * @returns the effective values plus whether each came from the session.
+ */
 export function resolveSettings(state, sessionId) {
   const global = normalizeScope(state?.global) ?? {}
   const key = sessionKeyOf(sessionId)
   const session = key === undefined ? undefined : normalizeScope(state?.sessions?.get(key))
+  const pin = session?.pin
+  // A pin supplies the value a session started with; an explicit override on
+  // top of it still wins, so pinning never blocks a deliberate change.
+  const baseTier = pin?.tier !== undefined ? pin.tier : global.tier
+  const baseWait = pin?.waitSeconds !== undefined ? pin.waitSeconds : global.waitSeconds
   const sessionTier = session?.tier !== undefined
   const sessionWait = session?.waitSeconds !== undefined
   return {
-    tier: clampTier(sessionTier ? session.tier : global.tier),
-    waitSeconds: clampWaitSeconds(sessionWait ? session.waitSeconds : global.waitSeconds),
+    tier: clampTier(sessionTier ? session.tier : baseTier),
+    waitSeconds: clampWaitSeconds(sessionWait ? session.waitSeconds : baseWait),
     sessionTier,
     sessionWait,
+    pinned: pin !== undefined,
     // A preference, not a knob: it is not scoped per session, so the global
     // value always wins and the composer never shows an override marker for it.
     warnOnCacheReset: typeof global.warnOnCacheReset === 'boolean'
@@ -297,6 +335,43 @@ export function applyPatch(state, patch) {
   if (patch.warnOnCacheReset === null) delete next.warnOnCacheReset
   else if (typeof patch.warnOnCacheReset === 'boolean') next.warnOnCacheReset = patch.warnOnCacheReset
   current.global = isEmptyScope(normalizeScope(next)) ? {} : normalizeScope(next)
+  return current
+}
+
+/**
+ * Whether one session already froze its starting values.
+ * @param state - current state.
+ * @param sessionId - session identity.
+ * @returns true when a pin is stored.
+ */
+export function hasPin(state, sessionId) {
+  const key = sessionKeyOf(sessionId)
+  if (key === undefined) return false
+  return normalizeScope(state?.sessions?.get(key))?.pin !== undefined
+}
+
+/**
+ * Record the values a session should keep, so a later global change cannot
+ * alter it.
+ *
+ * A session is pinned the first time it is seen as primed: from then on it
+ * holds the values it started with, and the global layer only affects sessions
+ * created afterwards. Calling this twice keeps the first pin.
+ *
+ * @param state - current state.
+ * @param sessionId - session identity.
+ * @param values - the `{tier, waitSeconds}` the session currently resolves to.
+ * @returns the updated state.
+ */
+export function pinSession(state, sessionId, values) {
+  const key = sessionKeyOf(sessionId)
+  if (key === undefined) return state
+  const current = readState(writeState(state))
+  const existing = normalizeScope(current.sessions.get(key))
+  if (existing?.pin !== undefined) return current
+  const pin = normalizePin({ tier: values?.tier, waitSeconds: values?.waitSeconds })
+  if (pin === undefined) return current
+  current.sessions.set(key, normalizeScope({ ...existing, pin }))
   return current
 }
 

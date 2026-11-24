@@ -33,8 +33,10 @@ The trigger shows the current level and countdown; a warning dot means this
 session overrides something, and the trigger turns error-coloured with the
 reason in its tooltip if the Host cannot be reached.
 
-**Settings → Question pacing** sets the global defaults new sessions inherit,
-and holds the *Warn before a mid-session change* switch described below.
+**Settings → Question pacing** sets what **new** sessions start with, and holds
+the *Warn before a mid-session change* switch described below. A session already
+running keeps the values it started with — editing the default never reaches
+back into a conversation in progress.
 
 A question that nobody answers keeps a row above the composer — **1 组未回复的问题**
 / *1 unanswered question* — listing every question still open in this session.

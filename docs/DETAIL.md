@@ -117,6 +117,32 @@ This is the "inject a prompt so the agent trusts the tool" half of the feature.
 It is a function, not a string, so a settings change applies at the next step
 without reinstalling anything.
 
+## Pinning: the global layer only seeds new sessions
+
+The global layer means *what a new session starts with*, not a lever over
+sessions already running. Without that distinction, a session that stored no
+override re-resolved against the global layer on every step, so editing the
+default silently rewrote a conversation in progress.
+
+A session is therefore **pinned** the first time its Agent is created
+(`pinSession()` in `applyTo`): the values it resolves to at that moment are
+stored under `sessions[<id>].pin` and are what it keeps. After that:
+
+| Session state | Reads from |
+|---|---|
+| no pin (created after the change) | the current global layer |
+| pinned, no override | its pin |
+| pinned, with an override | the override; the pin stays untouched beneath it |
+
+Pinning happens once — a second pin for the same session is ignored, so a
+reload cannot re-pin a session to a newer default. A deliberate change in the
+composer still writes a normal override on top, so pinning never blocks what the
+user actually asked for. `resolved.pinned` reports the state to the Client.
+
+The pin is written with the same atomic replace the settings file uses, and a
+failed write only degrades to the previous behaviour (the session follows the
+global layer again); it never breaks the Agent install.
+
 ## The cache-reset warning
 
 DSH caches on the request prefix. The section this plugin contributes sits inside

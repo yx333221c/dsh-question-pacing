@@ -37,7 +37,9 @@ import {
   WAIT_CHOICES,
   applyPatch,
   clampWaitSeconds,
+  hasPin,
   isTier,
+  pinSession,
   promptSection,
   readState,
   resolveSettings,
@@ -377,8 +379,31 @@ export function apply(ctx) {
     return dispose
   }
 
+  /**
+   * Freeze one Agent's starting values the first time it is seen.
+   *
+   * Without this, a session that stored no override re-read the global layer on
+   * every step, so editing the global default silently rewrote a conversation
+   * already in progress. Pinning at creation makes the global layer what it
+   * says it is: the starting point for sessions created afterwards.
+   * @param agent - live Agent whose settings to pin.
+   */
+  const pinAgent = agent => {
+    const key = sessionIdOf(agent)
+    if (key === undefined) return
+    if (hasPin(state, key)) return
+    const next = pinSession(state, key, settingsOf(agent))
+    if (next === state) return
+    state = next
+    // Persist in the background: a failed pin only costs the old behaviour.
+    void persist(next).catch(error => {
+      logger?.warn('could not pin question pacing for %s: %o', key, error)
+    })
+  }
+
   /** Apply the current install to one Agent, replacing an earlier one. */
   const applyTo = agent => {
+    pinAgent(agent)
     const previous = installed.get(agent.id)
     installed.delete(agent.id)
     if (previous !== undefined) {
