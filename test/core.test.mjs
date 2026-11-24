@@ -255,7 +255,36 @@ test('the prompt section states the countdown and the pending contract', () => {
   assert.match(text, /ask_user_question/)
   assert.match(text, /90s/, 'the effective countdown is published')
   assert.match(text, /pending/)
-  assert.match(text, /ask_user_question is safe to call|never blocks/)
+  assert.match(text, /never blocks/)
+})
+
+test('the three rules share one what-you-see / what-it-means shape', () => {
+  const rules = promptSection('balanced', 120).split('\n').filter(line => line.startsWith('- **'))
+  assert.equal(rules.length, 3, 'exactly three rules')
+  for (const rule of rules) {
+    // Every rule opens with a bold outcome and an arrow, so the model scans one
+    // shape three times instead of re-parsing three different sentence types.
+    assert.match(rule, /^- \*\*.+?\*\* → /, `rule does not follow the shared shape: ${rule.slice(0, 40)}`)
+  }
+  assert.match(rules[0], /answers/)
+  assert.match(rules[1], /pending/)
+  assert.match(rules[2], /selected/)
+})
+
+test('the prompt section stays compact enough to sit on every request', () => {
+  // It is prepended to every step; past roughly this size the cost stops buying
+  // behaviour. The first draft was 917 characters.
+  for (const tier of TIERS) {
+    const text = promptSection(tier, 120)
+    assert.ok(text.length < 800, `${tier} section is ${String(text.length)} chars`)
+  }
+})
+
+test('the pending rule keeps all three of its obligations', () => {
+  const pendingRule = promptSection('balanced', 120).split('\n').find(line => line.includes('pending'))
+  assert.match(pendingRule, /not permission/i, 'pending is not permission')
+  assert.match(pendingRule, /never re-ask/i, 'do not re-ask in the same turn')
+  assert.match(pendingRule, /stays answerable/i, 'the question survives the timeout')
 })
 
 test('the prompt section embeds the level policy', () => {

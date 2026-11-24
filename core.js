@@ -284,10 +284,13 @@ export function tierPolicy(tier) {
 /**
  * Build the prompt section contributed to one session.
  *
- * The first half is fixed and does the work the native tool description cannot
- * do: it promises that the call is bounded, so an agent that avoids
- * `ask_user_question` because a blocking wait looks like a stall has no reason
- * to. The second half is the current level's policy.
+ * The opening sentence does the work the native tool description cannot do: it
+ * promises the call is bounded, so an agent that avoids `ask_user_question`
+ * because a blocking wait looks like a stall has no reason to.
+ *
+ * The three rules then share one shape — **what you see** → what it means →
+ * what to do — because a list whose items are built differently makes the
+ * model re-parse each one instead of scanning for the shape it already knows.
  * @param tier - effective level id.
  * @param waitSeconds - effective countdown duration in seconds.
  * @returns the section text.
@@ -297,14 +300,12 @@ export function promptSection(tier, waitSeconds) {
   return [
     '## Asking the user',
     '',
-    '`ask_user_question` is safe to call: it never blocks the turn indefinitely.',
-    `Its card shows a countdown (currently ${String(seconds)}s) that the user can pause while answering.`,
+    `\`ask_user_question\` never blocks the turn: its card counts down (${String(seconds)}s, user can pause), so the call always returns.`,
     '',
-    '- An answer arrives as `{"answers": [...]}`, one item per question.',
-    '- If the countdown ends first you get `{"pending": true, "callId": "...", ...}`. '
-      + 'That means the user is away: continue the independent work you can do, never read pending as approval or as permission, '
-      + 'and do not re-ask the same question in this turn. The question stays answerable, and a late answer arrives as its own message.',
-    '- An item with empty `selected` and no `custom` means the user skipped that question: continue without it and do not ask it again.',
+    '- **Answers** → `{"answers": [...]}`, one item per question.',
+    '- **`pending`** → the user is away. Not permission, and not a skip. Keep working; never re-ask this turn. '
+      + 'The question stays answerable, and a later answer arrives as its own message.',
+    '- **Empty `selected`, no `custom`** → the user skipped it. Continue without it; never re-ask.',
     '',
     tierPolicy(tier),
   ].join('\n')
