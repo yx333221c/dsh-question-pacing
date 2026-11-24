@@ -33,12 +33,24 @@ The trigger shows the current level and countdown; a warning dot means this
 session overrides something, and the trigger turns error-coloured with the
 reason in its tooltip if the Host cannot be reached.
 
-**Settings → Question pacing** sets the global defaults new sessions inherit.
+**Settings → Question pacing** sets the global defaults new sessions inherit,
+and holds the *Warn before a mid-session change* switch described below.
 
 A question that nobody answers keeps a row above the composer — **1 组未回复的问题**
 / *1 unanswered question* — listing every question still open in this session.
 Choose one to reopen its card and answer. (The composer seat shows only one
 question card at a time, which is why this row exists.)
+
+### Changing it mid-conversation costs a cache re-read
+
+DSH caches on the request prefix. This plugin's instruction sits inside that
+prefix, so changing the asking level or countdown mid-conversation rewrites the
+prefix and the next step re-reads what it had cached — on `deepseek-v4.1-flash`
+roughly 50× the usual per-step input cost, once.
+
+The first change in a primed session therefore asks before applying, and offers
+*Do not warn again*. Prefer setting the default in **Settings** and starting a
+new session: a blank session has no cache to lose, so it never warns.
 
 | Level | The agent asks… |
 |---|---|

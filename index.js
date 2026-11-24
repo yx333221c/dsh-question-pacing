@@ -37,6 +37,7 @@ import {
   WAIT_CHOICES,
   applyPatch,
   clampWaitSeconds,
+  isTier,
   promptSection,
   readState,
   resolveSettings,
@@ -458,7 +459,14 @@ export function apply(ctx) {
         version: state.version,
         global: state.global,
         sessions,
-        effective: resolveSettings(state, sessionId),
+        // The Client has to answer "what would this session resolve to after
+        // the patch" before it writes, which needs the global layer it falls
+        // back to — not just the already-resolved value.
+        effective: {
+          ...resolveSettings(state, sessionId),
+          globalTier: isTier(state.global?.tier) ? state.global.tier : DEFAULT_TIER,
+          globalWait: clampWaitSeconds(state.global?.waitSeconds, DEFAULT_WAIT_SECONDS),
+        },
         choices: {
           tiers: TIERS,
           waitSeconds: WAIT_CHOICES,
@@ -466,7 +474,6 @@ export function apply(ctx) {
         },
       }
     }
-
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: `${ROUTE_BASE}/state`,

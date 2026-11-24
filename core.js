@@ -34,11 +34,55 @@ export const WAIT_CHOICES = [30, 60, 120, 300, 600]
 /** Countdown used when nothing is configured, in seconds. */
 export const DEFAULT_WAIT_SECONDS = 120
 
+/**
+ * Whether to warn before a mid-session change, defaulting to on.
+ *
+ * Changing the injection mid-session rewrites the prompt prefix, so DSH's
+ * prefix cache misses and the step pays a full re-read. The warning exists
+ * because that cost is invisible at the moment of the click.
+ */
+export const DEFAULT_WARN_ON_RESET = true
+
 /** Lower bound for a stored countdown: below this the user cannot read the card. */
 export const MIN_WAIT_SECONDS = 10
 
 /** Upper bound for a stored countdown: the Host timer ceiling is far larger, but a day-long wait is not a countdown. */
 export const MAX_WAIT_SECONDS = 7200
+
+/**
+ * Whether a write changes the text this plugin injects into the prompt.
+ *
+ * This is the whole reason the warning exists. DSH caches on the request
+ * prefix, and this section sits inside the system prompt — early in the
+ * sequence. Rewriting one character of it invalidates the cache from that
+ * point on, so a step that would have re-read a cached prefix pays for the
+ * whole prefix again. A write that leaves the injected text byte-identical,
+ * such as clearing an override back to the value it already resolved to, costs
+ * nothing and must not warn.
+ *
+ * @param before - settings in effect before the write.
+ * @param after - settings in effect after the write.
+ * @returns whether the injected section text differs.
+ */
+export function invalidatesPrompt(before, after) {
+  return promptSection(before?.tier, before?.waitSeconds) !== promptSection(after?.tier, after?.waitSeconds)
+}
+
+/**
+ * Decide whether a write needs a cache warning.
+ *
+ * Two conditions must both hold: the write moves the injected text, and the
+ * session is past its first turn. A blank session has no cache to lose, so
+ * warning there would train the user to dismiss the dialog.
+ *
+ * @param before - settings in effect before the write.
+ * @param after - settings in effect after the write.
+ * @param primed - whether this session already sent a prompt.
+ * @returns whether to warn before applying.
+ */
+export function needsCacheWarning(before, after, primed) {
+  return primed === true && invalidatesPrompt(before, after)
+}
 
 /**
  * Whether a value names a known level.
@@ -106,6 +150,9 @@ export function normalizeScope(value) {
   if (isTier(value.tier)) scope.tier = value.tier
   const seconds = toSeconds(value.waitSeconds)
   if (seconds !== undefined) scope.waitSeconds = clampRange(seconds)
+  // Only a real boolean is stored: `warn` is a preference, and a corrupted
+  // value must fall back to the default rather than to `false`.
+  if (typeof value.warnOnCacheReset === 'boolean') scope.warnOnCacheReset = value.warnOnCacheReset
   return Object.keys(scope).length === 0 ? undefined : scope
 }
 
@@ -115,7 +162,8 @@ export function normalizeScope(value) {
  * @returns true when the scope changes nothing.
  */
 export function isEmptyScope(scope) {
-  return scope === undefined || (scope.tier === undefined && scope.waitSeconds === undefined)
+  return scope === undefined
+    || (scope.tier === undefined && scope.waitSeconds === undefined && scope.warnOnCacheReset === undefined)
 }
 
 /**
@@ -196,6 +244,11 @@ export function resolveSettings(state, sessionId) {
     waitSeconds: clampWaitSeconds(sessionWait ? session.waitSeconds : global.waitSeconds),
     sessionTier,
     sessionWait,
+    // A preference, not a knob: it is not scoped per session, so the global
+    // value always wins and the composer never shows an override marker for it.
+    warnOnCacheReset: typeof global.warnOnCacheReset === 'boolean'
+      ? global.warnOnCacheReset
+      : DEFAULT_WARN_ON_RESET,
   }
 }
 
@@ -239,6 +292,10 @@ export function applyPatch(state, patch) {
     else current.sessions.set(key, normalizeScope(next))
     return current
   }
+  // The warning preference is deployment-wide: a per-session copy would make
+  // the same click warn in one session and not in another for no visible reason.
+  if (patch.warnOnCacheReset === null) delete next.warnOnCacheReset
+  else if (typeof patch.warnOnCacheReset === 'boolean') next.warnOnCacheReset = patch.warnOnCacheReset
   current.global = isEmptyScope(normalizeScope(next)) ? {} : normalizeScope(next)
   return current
 }

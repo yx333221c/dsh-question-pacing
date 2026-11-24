@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import {
   DEFAULT_TIER,
   DEFAULT_WAIT_SECONDS,
+  DEFAULT_WARN_ON_RESET,
   MAX_WAIT_SECONDS,
   MIN_WAIT_SECONDS,
   STATE_VERSION,
@@ -12,8 +13,10 @@ import {
   clampTier,
   clampWaitSeconds,
   hasOverride,
+  invalidatesPrompt,
   isEmptyScope,
   isTier,
+  needsCacheWarning,
   normalizeScope,
   promptSection,
   readState,
@@ -295,4 +298,81 @@ test('the prompt section embeds the level policy', () => {
 test('the prompt section clamps a nonsense countdown instead of printing it', () => {
   assert.match(promptSection('balanced', 'junk'), /120s/)
   assert.match(promptSection('balanced', 1), /10s/)
+})
+
+/* ------------------------------------------------------------------ *
+ * Cache-reset warning
+ *
+ * Changing the injected section mid-session rewrites the request prefix, so
+ * the cache misses and the step re-reads what it had cached. The warning is
+ * only worth showing when the write actually moves that text.
+ * ------------------------------------------------------------------ */
+
+test('a different tier or countdown invalidates the prompt', () => {
+  const before = { tier: 'balanced', waitSeconds: 120 }
+  assert.equal(invalidatesPrompt(before, { tier: 'often', waitSeconds: 120 }), true)
+  assert.equal(invalidatesPrompt(before, { tier: 'balanced', waitSeconds: 300 }), true)
+})
+
+test('an identical resolution invalidates nothing', () => {
+  const before = { tier: 'balanced', waitSeconds: 120 }
+  assert.equal(invalidatesPrompt(before, { tier: 'balanced', waitSeconds: 120 }), false)
+})
+
+test('the warning needs both a primed session and a changed prompt', () => {
+  const before = { tier: 'balanced', waitSeconds: 120 }
+  const after = { tier: 'often', waitSeconds: 120 }
+  assert.equal(needsCacheWarning(before, after, true), true)
+  assert.equal(needsCacheWarning(before, after, false), false, 'a blank session has no cache to lose')
+  assert.equal(needsCacheWarning(before, before, true), false, 'no change costs nothing')
+  assert.equal(needsCacheWarning(before, after, undefined), false, 'an unknown session is treated as new')
+})
+
+test('the warning preference defaults to on', () => {
+  assert.equal(DEFAULT_WARN_ON_RESET, true)
+  assert.equal(resolveSettings(readState(undefined), 'any').warnOnCacheReset, true)
+})
+
+test('the warning preference survives a round trip', () => {
+  const state = applyPatch(readState(undefined), { scope: 'global', warnOnCacheReset: false })
+  assert.equal(state.global.warnOnCacheReset, false)
+  const reloaded = readState(JSON.parse(JSON.stringify(writeState(state))))
+  assert.equal(resolveSettings(reloaded, 'any').warnOnCacheReset, false)
+})
+
+test('the preference is deployment-wide, never a session override', () => {
+  const state = applyPatch(readState(undefined), {
+    scope: 'session',
+    sessionId: 's1',
+    warnOnCacheReset: false,
+  })
+  assert.equal(state.sessions.has('s1'), false, 'a session patch cannot store the preference')
+  assert.equal(resolveSettings(state, 's1').warnOnCacheReset, true, 'it still follows the global value')
+})
+
+test('a non-boolean preference falls back to the default, not to false', () => {
+  for (const bad of ['false', 0, 1, null, {}, 'yes']) {
+    const state = readState({ version: STATE_VERSION, global: { warnOnCacheReset: bad } })
+    assert.equal(
+      resolveSettings(state, 'x').warnOnCacheReset,
+      true,
+      `garbage ${JSON.stringify(bad)} must not silently disable the warning`,
+    )
+  }
+})
+
+test('the preference does not disturb the two knobs', () => {
+  let state = applyPatch(readState(undefined), { scope: 'global', tier: 'often', waitSeconds: 300 })
+  state = applyPatch(state, { scope: 'session', sessionId: 's1', tier: 'minimal' })
+  state = applyPatch(state, { scope: 'global', warnOnCacheReset: false })
+  const resolved = resolveSettings(state, 's1')
+  assert.equal(resolved.tier, 'minimal', 'the session tier survives')
+  assert.equal(resolved.waitSeconds, 300, 'the global countdown survives')
+  assert.equal(resolved.warnOnCacheReset, false)
+  assert.equal(resolved.sessionTier, true, 'the override marker still reflects only the knobs')
+})
+
+test('a scope holding only the preference is not an empty override', () => {
+  assert.equal(isEmptyScope({ warnOnCacheReset: false }), false)
+  assert.equal(isEmptyScope({}), true)
 })

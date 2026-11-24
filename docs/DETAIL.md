@@ -117,6 +117,31 @@ This is the "inject a prompt so the agent trusts the tool" half of the feature.
 It is a function, not a string, so a settings change applies at the next step
 without reinstalling anything.
 
+## The cache-reset warning
+
+DSH caches on the request prefix. The section this plugin contributes sits inside
+the assembled system prompt, so changing the asking level or the countdown
+rewrites the prefix and the cache stops matching at that point: the next step
+pays for the whole prefix again instead of the cached part.
+
+The warning is gated on **two** conditions, and both are necessary:
+
+| Gate | Why |
+|---|---|
+| The session is past its first accepted prompt (`blank === false`) | A blank session has no prefix cache, so there is nothing to lose; warning there would only train the user to dismiss the dialog |
+| The write moves the injected text | A patch that resolves to the value already in effect changes nothing, so it must not warn — clearing an override back to an equal global value is the common case |
+
+The second gate is a comparison of `(tier, waitSeconds)`, because the injected
+section depends on exactly those two values. `core.js#invalidatesPrompt` is the
+authority and is unit-tested; `client.js#wouldRewritePrompt` is the browser-side
+mirror, because the dialog has to answer *before* the write and the Host can only
+report state *after* it. The two are checked against each other.
+
+`warnOnCacheReset` is a **deployment-wide preference, not a knob**: it lives in
+the global layer only, `resolveSettings()` always reads it from there, and a
+session-scoped patch that tries to set it is ignored (tested). The dialog's
+*Do not warn again* writes it off, so one decision covers the whole profile.
+
 ## Limits
 
 - **The native card owns the countdown.** It renders its own timer, its own
