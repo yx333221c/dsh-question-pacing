@@ -45,12 +45,18 @@ question card at a time, which is why this row exists.)
 
 DSH caches on the request prefix. This plugin's instruction sits inside that
 prefix, so changing the asking level or countdown mid-conversation rewrites the
-prefix and the next step re-reads what it had cached — on `deepseek-v4.1-flash`
-roughly 50× the usual per-step input cost, once.
+prefix and the next step re-reads what it had cached — one extra full input on
+that step.
 
-The first change in a primed session therefore asks before applying, and offers
-*Do not warn again*. Prefer setting the default in **Settings** and starting a
-new session: a blank session has no cache to lose, so it never warns.
+For scale, `deepseek-v4.1-flash` bills input : cache-read : output at
+**1 : 0.02 : 4** CNY per million tokens, so re-reading a prefix costs about as
+much as 50 cached reads of the same size. Other providers price it differently;
+the ratio is what matters.
+
+A session that has already sent a prompt therefore asks before applying. There is
+no "don't ask again" in that dialog — it is a cost you are choosing, not a
+notification to dismiss. To turn the warning off, or to set what new sessions
+start with, go to **Settings**.
 
 | Level | The agent asks… |
 |---|---|

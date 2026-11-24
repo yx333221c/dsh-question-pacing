@@ -80,12 +80,15 @@ window.__ModuleLoader__.load({
         unansweredHint: 'The agent has moved on. Choose one to reopen its card.',
         reopened: 'Reopened this question.',
         reopenUnavailable: 'This page holds no card for that question; open the session it belongs to.',
-        cacheTitle: 'This will cost a full re-read',
-        cacheBody: 'Changing this mid-conversation rewrites the prompt this session starts with, so the cache no longer matches and the next step re-reads the whole prefix instead of the cached part — on this model roughly 50× the usual per-step input cost, once.',
-        cacheAdvice: 'To avoid it, set the default in Settings and start a new session instead.',
+        cacheTitle: 'This will break the prompt cache',
+        cacheBody: 'Changing this mid-conversation rewrites the prompt this session starts with, so the cache no longer matches and the next step re-reads the whole prefix instead of the cached part. That step costs one extra full input.',
+        // Reference pricing, not this plugin's claim about the user's model:
+        // DSH can point at any provider, so the figure has to be named as an
+        // example or it is simply wrong for most users.
+        cacheExample: 'For scale, deepseek-v4.1-flash bills input : cache-read : output at 1 : 0.02 : 4 CNY per million tokens, so that re-read costs about as much as 50 cached reads of the same size.',
+        cacheAdvice: 'The default for new sessions, and this warning itself, are in Settings.',
         cacheApply: 'Change anyway',
         cacheCancel: 'Cancel',
-        cacheDontWarn: 'Do not warn again',
         cacheWarnSetting: 'Warn before a mid-session change that breaks the prompt cache',
         cacheWarnHint: 'Off means changes apply immediately, at the cost above.',
       },
@@ -123,12 +126,12 @@ window.__ModuleLoader__.load({
         unansweredHint: 'agent 已经先继续工作了。选一条可以重新打开它的卡片。',
         reopened: '已重新打开这个问题。',
         reopenUnavailable: '本页没有这张卡片；请打开它所属的会话。',
-        cacheTitle: '这会让缓存整段失效',
-        cacheBody: '对话中途修改会改写本会话请求开头的提示词，前缀与缓存不再一致，下一步要重新读整段前缀，而不是命中已缓存的部分——在这个模型上，该步输入约等于平时单步的 50 倍（一次性）。',
-        cacheAdvice: '想避免的话，请在设置里改默认值，然后新开会话。',
+        cacheTitle: '这会让提示词缓存失效',
+        cacheBody: '对话中途修改会改写本会话请求开头的提示词，前缀与缓存不再一致，下一步要重新读入整段前缀，而不是命中已缓存的部分。这一步会多付一次完整输入的费用。',
+        cacheExample: '作为参照：deepseek-v4.1-flash 的输入:缓存读取:输出 = 1:0.02:4（元/百万 token），同样大小的内容，重读一次约等于命中缓存读 50 次的价格。',
+        cacheAdvice: '新会话的默认值、以及这个提示本身，都在设置里。',
         cacheApply: '仍然修改',
         cacheCancel: '取消',
-        cacheDontWarn: '不再提示',
         cacheWarnSetting: '对话中途修改导致缓存失效前先提示',
         cacheWarnHint: '关闭后修改立即生效，代价如上。',
       },
@@ -457,6 +460,10 @@ window.__ModuleLoader__.load({
       },
       dialogTitle: { margin: 0, fontSize: 15, fontWeight: 600, lineHeight: 1.4 },
       dialogBody: { margin: 0, fontSize: 12.5, lineHeight: 1.6, color: 'var(--dsw-alias-label-secondary)' },
+      dialogExample: {
+        margin: 0, fontSize: 11.5, lineHeight: 1.6,
+        color: 'var(--dsw-alias-label-secondary)',
+      },
       dialogAdvice: {
         margin: 0, padding: '8px 10px', fontSize: 12, lineHeight: 1.55,
         borderRadius: 6, background: 'var(--dsw-alias-interactive-bg-hover)',
@@ -670,12 +677,9 @@ window.__ModuleLoader__.load({
         // exists to break — warning there would only teach dismissal.
         const blank = useSessionBlank(props.useSession)
         const primed = blank === false
-        const goQuiet = useCallback(() => {
-          void pacing.apply({ scope: 'global', warnOnCacheReset: false })
-        }, [pacing])
 
         // One write path: every pick decides here whether it can cost a
-        // re-read, and a confirmed or silenced session skips the dialog.
+        // re-read, and a session that already has no cache to lose skips it.
         const commit = useCallback(async patch => {
           if (data !== undefined && primed && data.effective?.warnOnCacheReset !== false
             && wouldRewritePrompt(data.effective, patch)) {
@@ -800,14 +804,6 @@ window.__ModuleLoader__.load({
           pending === null ? null : h(CacheWarning, {
             copy,
             onCancel: () => { setPending(null) },
-            onDontWarn: () => {
-              const patch = pending
-              setPending(null)
-              // Silence first, then apply: if the preference write fails the
-              // change still goes through, which is what the user asked for.
-              goQuiet()
-              void pacing.apply(patch)
-            },
             onApply: () => {
               const patch = pending
               setPending(null)
@@ -941,7 +937,7 @@ window.__ModuleLoader__.load({
      * cheap path is never the default, because the expensive one is invisible
      * until the bill arrives.
      */
-    function CacheWarning({ copy, onCancel, onApply, onDontWarn }) {
+    function CacheWarning({ copy, onCancel, onApply }) {
       const cancelRef = useRef(null)
       const dialogRef = useRef(null)
 
@@ -985,7 +981,11 @@ window.__ModuleLoader__.load({
         },
           h('h2', { id: `${ROOT}-cache-title`, style: S.dialogTitle }, copy.cacheTitle),
           h('p', { id: `${ROOT}-cache-body`, style: S.dialogBody }, copy.cacheBody),
+          h('p', { style: S.dialogExample }, copy.cacheExample),
           h('p', { style: S.dialogAdvice }, copy.cacheAdvice),
+          // Two actions only. This is a real cost the user is about to pay, and
+          // a "never show again" button here turns a decision into a dismissal.
+          // The opt-out lives in Settings, where it is a deliberate visit.
           h('div', { style: S.dialogActions },
             h('button', {
               type: 'button',
@@ -994,12 +994,6 @@ window.__ModuleLoader__.load({
               style: S.dialogSecondary,
               onClick: onCancel,
             }, copy.cacheCancel),
-            h('button', {
-              type: 'button',
-              className: `${ROOT}-chip`,
-              style: S.dialogSecondary,
-              onClick: onDontWarn,
-            }, copy.cacheDontWarn),
             h('button', {
               type: 'button',
               className: `${ROOT}-chip`,
