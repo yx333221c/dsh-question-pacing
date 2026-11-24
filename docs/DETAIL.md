@@ -1,8 +1,10 @@
 # Question pacing — design detail
 
-Everything here was read out of the installed DSH `0.2.2-rc.5` packages under
-`J:\DSH\resources\app.asar\dsh\node_modules\@deepseek-ai\`. Paths below are
-package-relative.
+**Evidence.** Everything here was read out of the installed DSH `0.2.2-rc.5`
+packages under the Desktop archive `app.asar` (`<install>/resources/app.asar/dsh/
+node_modules/@deepseek-ai/`). That path is provenance for the reading, not an
+instruction: every package path below is package-relative, and nothing here
+requires a particular install location.
 
 ## The problem, precisely
 
