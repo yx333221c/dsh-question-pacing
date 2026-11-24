@@ -289,7 +289,7 @@ window.__ModuleLoader__.load({
         display: 'inline-flex', alignItems: 'center', gap: 4,
         minWidth: 0, maxWidth: 190, height: 28, padding: '0 4px 0 8px',
         border: 'none', borderRadius: 'var(--dsw-radius-sm)', outline: 'none',
-        background: 'transparent', color: 'var(--dsw-alias-label-secondary)',
+        color: 'var(--dsw-alias-label-secondary)',
         font: 'inherit', fontSize: 13, lineHeight: '20px', cursor: 'pointer',
         whiteSpace: 'nowrap',
       },
@@ -321,7 +321,7 @@ window.__ModuleLoader__.load({
       },
       row: {
         display: 'flex', alignItems: 'flex-start', gap: 8, width: '100%',
-        padding: '6px 8px', borderRadius: 6, border: 'none', background: 'transparent',
+        padding: '6px 8px', borderRadius: 6, border: 'none',
         color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer',
       },
       rowCopy: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, flex: '1 1 auto' },
@@ -342,7 +342,6 @@ window.__ModuleLoader__.load({
       chip: selected => ({
         padding: '4px 10px', borderRadius: 999, font: 'inherit', fontSize: 12, cursor: 'pointer',
         border: `0.5px solid ${selected ? 'var(--dsw-alias-border-l2)' : 'var(--dsw-alias-border-l1)'}`,
-        background: selected ? 'var(--dsw-alias-interactive-bg-hover)' : 'transparent',
         color: 'var(--dsw-alias-label-primary)',
         fontWeight: selected ? 600 : 400,
       }),
@@ -359,7 +358,6 @@ window.__ModuleLoader__.load({
         display: 'inline-flex', alignSelf: 'flex-start', alignItems: 'center', gap: 6,
         padding: '2px 10px', borderRadius: 999,
         border: '0.5px solid var(--dsw-alias-border-l2)',
-        background: 'var(--dsw-alias-bg-layer-1)',
         color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 11.5,
         lineHeight: '18px', cursor: 'pointer',
       },
@@ -374,7 +372,7 @@ window.__ModuleLoader__.load({
       },
       dockItem: {
         display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: '100%',
-        padding: '2px 8px', borderRadius: 6, border: 'none', background: 'transparent',
+        padding: '2px 8px', borderRadius: 6, border: 'none',
         color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 11.5, cursor: 'pointer',
         textAlign: 'left',
       },
@@ -388,13 +386,39 @@ window.__ModuleLoader__.load({
 
     /** Hover and focus treatment inline styles cannot express. */
     const STYLE_TEXT = `
+/* Backgrounds live here, not in the inline style objects: an inline background
+   beats every selector in this sheet, which is why the first build's :hover
+   rules never painted. */
+.${ROOT}-trigger { background: transparent; }
 .${ROOT}-trigger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.${ROOT}-trigger:active:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); }
 .${ROOT}-trigger:focus-visible { box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); }
 .${ROOT}-trigger:disabled { cursor: default; opacity: 0.6; }
+
+.${ROOT}-row { background: transparent; }
 .${ROOT}-row:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.${ROOT}-row:active:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); }
 .${ROOT}-row:focus-visible { box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); }
+
+.${ROOT}-chip { background: transparent; }
 .${ROOT}-chip:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.${ROOT}-chip:active:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); }
 .${ROOT}-chip:focus-visible { box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); }
+.${ROOT}-chip[data-selected="true"] { background: var(--dsw-alias-interactive-bg-hover); font-weight: 600; }
+.${ROOT}-chip[data-selected="true"]:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); }
+.${ROOT}-chip:disabled { cursor: default; opacity: 0.6; }
+
+/* The dock chip keeps a raised surface so it reads as a control over the chat
+   body; hover lightens it rather than replacing the fill. */
+.${ROOT}-dock { background: var(--dsw-alias-bg-layer-1); }
+.${ROOT}-dock:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.${ROOT}-dock:active:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); }
+.${ROOT}-dock:focus-visible { box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); }
+
+.${ROOT}-item { background: transparent; }
+.${ROOT}-item:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.${ROOT}-item:active:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); }
+.${ROOT}-item:focus-visible { box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); }
 `
 
     const POPOVER_WIDTH = 296
@@ -694,6 +718,7 @@ window.__ModuleLoader__.load({
                     type: 'button',
                     className: `${ROOT}-chip`,
                     'aria-pressed': tier === id,
+                    'data-selected': tier === id ? 'true' : undefined,
                     disabled: pacing.busy,
                     style: S.chip(tier === id),
                     title: copy.tiers[id][1],
@@ -708,6 +733,7 @@ window.__ModuleLoader__.load({
                     type: 'button',
                     className: `${ROOT}-chip`,
                     'aria-pressed': wait === seconds,
+                    'data-selected': wait === seconds ? 'true' : undefined,
                     disabled: pacing.busy,
                     style: S.chip(wait === seconds),
                     onClick: () => { choose({ waitSeconds: seconds }) },
@@ -763,7 +789,7 @@ window.__ModuleLoader__.load({
         return h('div', { style: S.dock },
           h('button', {
             type: 'button',
-            className: `${ROOT}-row`,
+            className: `${ROOT}-dock`,
             'aria-expanded': open,
             title: copy.unansweredHint,
             style: S.dockButton,
@@ -780,7 +806,7 @@ window.__ModuleLoader__.load({
               return h('button', {
                 key: String(row.callId),
                 type: 'button',
-                className: `${ROOT}-row`,
+                className: `${ROOT}-item`,
                 style: S.dockItem,
                 title: first?.question ?? String(row.callId),
                 onClick: () => { reveal(row.callId) },
