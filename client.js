@@ -86,7 +86,7 @@ window.__ModuleLoader__.load({
         // DSH can point at any provider, so the figure has to be named as an
         // example or it is simply wrong for most users.
         cacheExample: 'For scale, deepseek-v4.1-flash bills input : cache-read : output at 1 : 0.02 : 4 CNY per million tokens, so that re-read costs about as much as 50 cached reads of the same size.',
-        cacheAdvice: 'The default for new sessions, and this warning itself, are in Settings.',
+        cacheAdvice: 'Settings holds the default for new sessions, and the switch to turn this warning off.',
         cacheApply: 'Change anyway',
         cacheCancel: 'Cancel',
         cacheWarnSetting: 'Warn before a mid-session change that breaks the prompt cache',
@@ -129,7 +129,7 @@ window.__ModuleLoader__.load({
         cacheTitle: '这会让提示词缓存失效',
         cacheBody: '对话中途修改会改写本会话请求开头的提示词，前缀与缓存不再一致，下一步要重新读入整段前缀，而不是命中已缓存的部分。这一步会多付一次完整输入的费用。',
         cacheExample: '作为参照：deepseek-v4.1-flash 的输入:缓存读取:输出 = 1:0.02:4（元/百万 token），同样大小的内容，重读一次约等于命中缓存读 50 次的价格。',
-        cacheAdvice: '新会话的默认值、以及这个提示本身，都在设置里。',
+        cacheAdvice: '可在设置修改新会话的默认配置及取消警告。',
         cacheApply: '仍然修改',
         cacheCancel: '取消',
         cacheWarnSetting: '对话中途修改导致缓存失效前先提示',
