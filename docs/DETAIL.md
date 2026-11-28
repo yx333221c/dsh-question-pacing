@@ -198,6 +198,19 @@ session-scoped patch that tries to set it is ignored (tested). The dialog's
   reachable, and it lists only `continued` rows — an `open` row is the card
   already on screen.
 
+## Versions
+
+| Version | Tested against | Change |
+|---|---|---|
+| `0.1.0` | DSH `0.2.2-rc.5` | First publish: scoped timed tool, prompt policy, five asking levels, dock row |
+| `0.1.1` | DSH `0.2.2-rc.5` | Ship `test/` in `files`, so an installed copy can verify itself |
+| `0.1.2` | DSH `0.2.2-rc.5` | Record both channels as published |
+| `0.2.0` | DSH `0.2.2-rc.5` | Cache-reset warning with a settings opt-out; sessions pin their starting values so a global change only affects new sessions; shorter, uniformly shaped prompt; hover and active states actually paint; no machine paths in shipped files |
+
+`0.2.0` breaks one behaviour on purpose: a session no longer follows the global
+layer live, so changing a default no longer rewrites a conversation already in
+progress. That is why it is a minor bump and not a patch.
+
 ## What a UI review changed
 
 An independent UX review of the first build found real defects. The ones that
