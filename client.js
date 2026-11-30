@@ -74,23 +74,13 @@ window.__ModuleLoader__.load({
         settingsLevel: 'Default asking level',
         settingsWait: 'Default countdown',
         settingsReset: 'Clear the defaults',
+        settingsSessionNote: 'Changing a default clears every session override, so all sessions follow the new value.',
         minute: 'min',
         second: 's',
         unanswered: count => (count === 1 ? '1 unanswered question' : `${String(count)} unanswered questions`),
         unansweredHint: 'The agent has moved on. Choose one to reopen its card.',
         reopened: 'Reopened this question.',
         reopenUnavailable: 'This page holds no card for that question; open the session it belongs to.',
-        cacheTitle: 'This will break the prompt cache',
-        cacheBody: 'Changing this mid-conversation rewrites the prompt this session starts with, so the cache no longer matches and the next step re-reads the whole prefix instead of the cached part. That step costs one extra full input.',
-        // Reference pricing, not this plugin's claim about the user's model:
-        // DSH can point at any provider, so the figure has to be named as an
-        // example or it is simply wrong for most users.
-        cacheExample: 'For scale, deepseek-v4.1-flash bills input : cache-read : output at 1 : 0.02 : 4 CNY per million tokens, so that re-read costs about as much as 50 cached reads of the same size.',
-        cacheAdvice: 'Settings holds the default for new sessions, and the switch to turn this warning off.',
-        cacheApply: 'Change anyway',
-        cacheCancel: 'Cancel',
-        cacheWarnSetting: 'Warn before a mid-session change that breaks the prompt cache',
-        cacheWarnHint: 'Off means changes apply immediately, at the cost above.',
       },
       zh: {
         control: '提问',
@@ -120,20 +110,13 @@ window.__ModuleLoader__.load({
         settingsLevel: '默认提问等级',
         settingsWait: '默认倒计时',
         settingsReset: '清除默认设置',
+        settingsSessionNote: '修改默认值会清除所有会话的单独设置，各会话改为跟随新值。',
         minute: '分钟',
         second: '秒',
         unanswered: count => `${String(count)} 组未回复的问题`,
         unansweredHint: 'agent 已经先继续工作了。选一条可以重新打开它的卡片。',
         reopened: '已重新打开这个问题。',
         reopenUnavailable: '本页没有这张卡片；请打开它所属的会话。',
-        cacheTitle: '这会让提示词缓存失效',
-        cacheBody: '对话中途修改会改写本会话请求开头的提示词，前缀与缓存不再一致，下一步要重新读入整段前缀，而不是命中已缓存的部分。这一步会多付一次完整输入的费用。',
-        cacheExample: '作为参照：deepseek-v4.1-flash 的输入:缓存读取:输出 = 1:0.02:4（元/百万 token），同样大小的内容，重读一次约等于命中缓存读 50 次的价格。',
-        cacheAdvice: '可在设置修改新会话的默认配置及取消警告。',
-        cacheApply: '仍然修改',
-        cacheCancel: '取消',
-        cacheWarnSetting: '对话中途修改导致缓存失效前先提示',
-        cacheWarnHint: '关闭后修改立即生效，代价如上。',
       },
     }
 
@@ -164,50 +147,6 @@ window.__ModuleLoader__.load({
     /** Whether a value is a known level id. */
     function isTier(value) {
       return typeof value === 'string' && TIERS.includes(value)
-    }
-
-    /**
-     * The effective settings a patch would produce for this session.
-     *
-     * Mirrors the Host's layering: a named value wins, `null` clears the
-     * override so the global value applies, and an absent key keeps what the
-     * session already resolves to.
-     * @param before - effective settings, including the global layer.
-     * @param patch - the change about to be sent.
-     * @returns the tier and countdown that would apply afterwards.
-     */
-    function resultingSettings(before, patch) {
-      const globalTier = isTier(before?.globalTier) ? before.globalTier : 'balanced'
-      const globalWait = Number(before?.globalWait ?? 120)
-      const pick = (named, cleared, current) => {
-        if (named === null) return undefined
-        if (named !== undefined) return named
-        return current
-      }
-      const tierNamed = patch.tier === undefined ? undefined : (isTier(patch.tier) ? patch.tier : undefined)
-      const waitNamed = patch.waitSeconds === undefined ? undefined : Number(patch.waitSeconds)
-      const tier = pick(tierNamed, patch.tier, before?.tier)
-      const wait = pick(Number.isFinite(waitNamed) ? waitNamed : undefined, patch.waitSeconds, before?.waitSeconds)
-      return {
-        tier: tier === undefined ? globalTier : tier,
-        waitSeconds: wait === undefined ? globalWait : wait,
-      }
-    }
-
-    /**
-     * Whether a write would rewrite the prompt text this plugin injects.
-     *
-     * The injected section depends only on (tier, countdown), so comparing
-     * those two pairs is the same test as comparing the text — without
-     * carrying the prompt builder into the browser bundle.
-     * @param before - effective settings before the write.
-     * @param patch - the change about to be sent.
-     * @returns whether the injected section text would differ.
-     */
-    function wouldRewritePrompt(before, patch) {
-      if (before === undefined) return false
-      const next = resultingSettings(before, patch)
-      return before.tier !== next.tier || before.waitSeconds !== next.waitSeconds
     }
 
     /** A countdown as `45s` / `45 秒`, or `2 min` / `2 分钟`. */
@@ -445,59 +384,6 @@ window.__ModuleLoader__.load({
       },
       dockItemText: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
       dockNote: { paddingLeft: 10, fontSize: 10.5, color: 'var(--dsw-alias-label-secondary)' },
-      scrim: {
-        position: 'fixed', inset: 0, zIndex: 1200, display: 'flex',
-        alignItems: 'center', justifyContent: 'center', padding: '5vh 24px',
-        background: 'rgba(0,0,0,0.45)', overscrollBehavior: 'contain',
-      },
-      dialog: {
-        width: 'min(460px, 100%)', display: 'flex', flexDirection: 'column', gap: 10,
-        padding: 18, borderRadius: 'var(--dsw-radius-md)',
-        border: '0.5px solid var(--dsw-alias-border-l2)',
-        background: 'var(--dsw-alias-bg-overlay)',
-        boxShadow: 'var(--dsw-elevation-prominent)',
-        color: 'var(--dsw-alias-label-primary)',
-      },
-      dialogTitle: { margin: 0, fontSize: 15, fontWeight: 600, lineHeight: 1.4 },
-      dialogBody: { margin: 0, fontSize: 12.5, lineHeight: 1.6, color: 'var(--dsw-alias-label-secondary)' },
-      dialogExample: {
-        margin: 0, fontSize: 11.5, lineHeight: 1.6,
-        color: 'var(--dsw-alias-label-secondary)',
-      },
-      dialogAdvice: {
-        margin: 0, padding: '8px 10px', fontSize: 12, lineHeight: 1.55,
-        borderRadius: 6, background: 'var(--dsw-alias-interactive-bg-hover)',
-        color: 'var(--dsw-alias-label-primary)',
-      },
-      dialogActions: {
-        display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end',
-        alignItems: 'center', marginTop: 2,
-      },
-      dialogSecondary: {
-        padding: '5px 12px', borderRadius: 999, font: 'inherit', fontSize: 12, cursor: 'pointer',
-        border: '0.5px solid var(--dsw-alias-border-l1)',
-        color: 'var(--dsw-alias-label-primary)',
-      },
-      dialogPrimary: {
-        padding: '5px 12px', borderRadius: 999, font: 'inherit', fontSize: 12, cursor: 'pointer',
-        border: '0.5px solid var(--dsw-alias-state-error-primary)',
-        color: 'var(--dsw-alias-state-error-primary)', fontWeight: 600,
-      },
-      toggleRow: {
-        display: 'flex', alignItems: 'flex-start', gap: 10, paddingTop: 2,
-      },
-      toggle: checked => ({
-        flex: '0 0 auto', width: 36, height: 20, borderRadius: 999, padding: 2,
-        border: '0.5px solid var(--dsw-alias-border-l2)', cursor: 'pointer',
-        display: 'flex', alignItems: 'center',
-        justifyContent: checked ? 'flex-end' : 'flex-start',
-        background: checked ? 'var(--dsw-alias-interactive-bg-active)' : 'transparent',
-        transition: 'background 120ms ease',
-      }),
-      toggleKnob: checked => ({
-        width: 14, height: 14, borderRadius: '50%', display: 'block',
-        background: checked ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-secondary)',
-      }),
     }
 
     /** Hover and focus treatment inline styles cannot express. */
@@ -590,8 +476,6 @@ window.__ModuleLoader__.load({
         const pacing = usePacing(sessionId)
         const [open, setOpen] = useState(false)
         const [placement, setPlacement] = useState({ top: 0, left: 0, width: POPOVER_WIDTH })
-        // A write waiting on the cache warning; null when nothing is pending.
-        const [pending, setPending] = useState(null)
         const triggerRef = useRef(null)
         const popoverRef = useRef(null)
 
@@ -673,21 +557,9 @@ window.__ModuleLoader__.load({
 
         // A pick keeps the popover open: the two knobs are one decision, and a
         // save failure has to stay visible where it happened.
-        // Blank means no prompt has been accepted yet, so no prefix cache
-        // exists to break — warning there would only teach dismissal.
-        const blank = useSessionBlank(props.useSession)
-        const primed = blank === false
-
-        // One write path: every pick decides here whether it can cost a
-        // re-read, and a session that already has no cache to lose skips it.
         const commit = useCallback(async patch => {
-          if (data !== undefined && primed && data.effective?.warnOnCacheReset !== false
-            && wouldRewritePrompt(data.effective, patch)) {
-            setPending(patch)
-            return
-          }
           await pacing.apply(patch)
-        }, [data, pacing, primed])
+        }, [pacing])
 
         const chooseTier = async next => {
           if (next === tier && data?.effective?.sessionTier === true) return
@@ -799,17 +671,7 @@ window.__ModuleLoader__.load({
                   style: { ...S.row, fontSize: 11.5 },
                   onClick: () => { pacing.reload() },
                 }, copy.retry))
-              : null), document.body) : null,
-
-          pending === null ? null : h(CacheWarning, {
-            copy,
-            onCancel: () => { setPending(null) },
-            onApply: () => {
-              const patch = pending
-              setPending(null)
-              void pacing.apply(patch)
-            },
-          }))
+              : null), document.body) : null)
       }
     }
 
@@ -824,8 +686,6 @@ window.__ModuleLoader__.load({
         const wait = Number(data?.effective?.waitSeconds ?? 120)
         const stored = data?.global ?? {}
         const hasStored = stored.tier !== undefined || stored.waitSeconds !== undefined
-        // The preference is deployment-wide, so the global layer is its only home.
-        const warnOn = data?.effective?.warnOnCacheReset !== false
         const failed = pacing.entry.status === 'error' || pacing.failure !== ''
         const detail = pacing.failure !== '' ? pacing.failure : pacing.entry.detail
         const unavailable = pacing.entry.status === 'missing'
@@ -885,19 +745,10 @@ window.__ModuleLoader__.load({
                     onClick: () => { choose({ waitSeconds: seconds }) },
                   }, waitLabel(seconds, copy)))),
                 h('p', { style: S.hint }, copy.pendingNote)),
-              h('div', null,
-                h('h3', { style: S.groupTitle }, copy.cacheWarnSetting),
-                h('div', { style: S.toggleRow },
-                  h('button', {
-                    type: 'button',
-                    role: 'switch',
-                    'aria-checked': warnOn,
-                    'aria-label': copy.cacheWarnSetting,
-                    disabled: pacing.busy,
-                    style: S.toggle(warnOn),
-                    onClick: () => { choose({ warnOnCacheReset: !warnOn }) },
-                  }, h('span', { style: S.toggleKnob(warnOn) })),
-                  h('p', { style: { ...S.hint, margin: 0 } }, copy.cacheWarnHint))),
+              // The consequence of editing a default is not visible from here:
+              // it silently clears the overrides the composer is showing. Say so
+              // where the edit happens rather than after the user notices.
+              h('p', { style: { ...S.hint, margin: 0 } }, copy.settingsSessionNote),
               hasStored
                 ? h('button', {
                   type: 'button',
@@ -907,99 +758,6 @@ window.__ModuleLoader__.load({
                 }, copy.settingsReset)
                 : null))
       }
-    }
-
-    /**
-     * Whether this Session has not yet accepted a prompt.
-     *
-     * `useSession` is a SELECTOR hook, so it must be handed a selector; calling
-     * it bare would pass `undefined` where the selector belongs. The
-     * availability flag is frozen in a lazy initializer so the hook count
-     * cannot change between renders.
-     * @param useSession - the slot's session selector hook.
-     * @returns true when blank, false when primed, undefined when unknown.
-     */
-    function useSessionBlank(useSession) {
-      const [available] = useState(() => typeof useSession === 'function')
-      const selector = useCallback(
-        snapshot => (typeof snapshot?.blank === 'boolean' ? snapshot.blank : undefined),
-        [],
-      )
-      if (!available) return undefined
-      return useSession(selector)
-    }
-
-    /**
-     * The confirmation shown before a mid-session change breaks the cache.
-     *
-     * It renders into the body rather than the composer so the popover closing
-     * behind it cannot take the dialog with it. Focus moves to Cancel: the
-     * cheap path is never the default, because the expensive one is invisible
-     * until the bill arrives.
-     */
-    function CacheWarning({ copy, onCancel, onApply }) {
-      const cancelRef = useRef(null)
-      const dialogRef = useRef(null)
-
-      useEffect(() => {
-        cancelRef.current?.focus()
-        const onKey = event => {
-          if (event.key === 'Escape') {
-            event.stopPropagation()
-            onCancel()
-            return
-          }
-          // Keep Tab inside the dialog: it is modal, and trapping focus is what
-          // makes that true for a keyboard user rather than merely visual.
-          if (event.key !== 'Tab') return
-          const items = [...(dialogRef.current?.querySelectorAll('button') ?? [])]
-          if (items.length === 0) return
-          const at = items.indexOf(document.activeElement)
-          const next = event.shiftKey
-            ? (at <= 0 ? items.length - 1 : at - 1)
-            : (at === items.length - 1 ? 0 : at + 1)
-          event.preventDefault()
-          items[next]?.focus()
-        }
-        document.addEventListener('keydown', onKey, true)
-        return () => { document.removeEventListener('keydown', onKey, true) }
-      }, [onCancel])
-
-      return createPortal(h('div', {
-        className: `${ROOT}-scrim`,
-        style: S.scrim,
-        onClick: event => { if (event.target === event.currentTarget) onCancel() },
-      },
-        h('div', {
-          ref: dialogRef,
-          role: 'alertdialog',
-          'aria-modal': true,
-          'aria-labelledby': `${ROOT}-cache-title`,
-          'aria-describedby': `${ROOT}-cache-body`,
-          className: ROOT,
-          style: S.dialog,
-        },
-          h('h2', { id: `${ROOT}-cache-title`, style: S.dialogTitle }, copy.cacheTitle),
-          h('p', { id: `${ROOT}-cache-body`, style: S.dialogBody }, copy.cacheBody),
-          h('p', { style: S.dialogExample }, copy.cacheExample),
-          h('p', { style: S.dialogAdvice }, copy.cacheAdvice),
-          // Two actions only. This is a real cost the user is about to pay, and
-          // a "never show again" button here turns a decision into a dismissal.
-          // The opt-out lives in Settings, where it is a deliberate visit.
-          h('div', { style: S.dialogActions },
-            h('button', {
-              type: 'button',
-              ref: cancelRef,
-              className: `${ROOT}-chip`,
-              style: S.dialogSecondary,
-              onClick: onCancel,
-            }, copy.cacheCancel),
-            h('button', {
-              type: 'button',
-              className: `${ROOT}-chip`,
-              style: S.dialogPrimary,
-              onClick: onApply,
-            }, copy.cacheApply)))), document.body)
     }
 
     /**
