@@ -54,10 +54,11 @@ made on `agent.ctx` therefore lands in the Agent's own layer and wins the name �
 no config patch, no preset restatement, and the registration is owned by the
 Agent, so disposal restores the shipped tool.
 
-`SystemPrompt.section()` uses the same `ScopedLayers` mechanism and the same
-traceable-context trick (`Service.tracker.property = 'ctx'`), so a section
-registered through `agent.ctx.get('systemPrompt')` is scoped to that Agent and
-cannot leak into any other.
+`SystemPrompt.section()` and `SystemPrompt.context()` use the same
+`ScopedLayers` mechanism and the same traceable-context trick
+(`Service.tracker.property = 'ctx'`), so a contribution registered through
+`agent.ctx.get('systemPrompt')` is scoped to that Agent and cannot leak into any
+other. This plugin uses the second one; the next section says why.
 
 ## Why the schema must match
 
@@ -96,77 +97,80 @@ State lives in `$DSH_HOME/question-pacing.json`:
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "global": { "tier": "balanced", "waitSeconds": 120 },
   "sessions": { "<session-id>": { "tier": "often" } }
 }
 ```
 
-Deleting the file restores every default.
+**A scope stores only a deviation.** A session appears in `sessions` only when
+the user picked a value there; a session that was never touched occupies no
+space. 0.2.x stored a `pin` per session and grew by one row for every session
+ever started (52 rows / 7.4 KB on the development machine, of which 48 held
+nothing but a pin). Deleting the file restores every default.
 
-## The prompt section
+### Editing a default clears the overrides
 
-`core.js#promptSection()` builds one section, contributed per Agent:
+A global patch that actually changes the default also drops every session
+entry. The user has just restated what the default should be, so every session
+has to agree with it; keeping per-session copies of the old value would leave
+the settings page describing something the sessions ignore. A global patch that
+changes nothing is a no-op and keeps them — so re-picking the value already
+stored cannot silently wipe an override.
+
+There is no third layer. A session never remembers "the value the default had
+when I was created", which is exactly why editing the default is felt at once.
+That is affordable now only because the injected text is no longer in the
+cached prefix (see below).
+
+### Migrating a 0.2.x file
+
+`readState()` drops the two keys this version no longer has: a session `pin`
+and the `warnOnCacheReset` preference. A pin-only row normalizes to nothing and
+disappears; a row that also holds a real override keeps it. Measured on the
+development machine's real file: 52 sessions → 4, 7431 → 412 bytes, and all 52
+ids still resolve through the global layer.
+
+## The injected policy
+
+`core.js#promptSection()` builds one text block per Agent:
 
 1. a fixed half that says the call is bounded, what `pending` means, and what a
    skipped answer means — the part the native tool description cannot say while
    the blocking definition is in effect;
 2. the current level's policy.
 
-This is the "inject a prompt so the agent trusts the tool" half of the feature.
-It is a function, not a string, so a settings change applies at the next step
-without reinstalling anything.
+It is registered with `systemPrompt.context()`, **not** `systemPrompt.section()`.
+The difference is where it lands and how often it is written:
 
-## Pinning: the global layer only seeds new sessions
+| | `section()` | `context()` |
+|---|---|---|
+| Lands in | the system prompt | a user message appended to the history |
+| Request position | the cached prefix | the end of the conversation |
+| Rewritten in place | yes, when the text changes | never |
+| Emitted when unchanged | every assembly | nothing is appended |
 
-The global layer means *what a new session starts with*, not a lever over
-sessions already running. Without that distinction, a session that stored no
-override re-resolved against the global layer on every step, so editing the
-default silently rewrote a conversation in progress.
+The last two rows are why this plugin changed seam. `dsh-agent-loop` keeps a
+`RuntimeContextProjection` (`src/runtime-context.ts`) that compares the rendered
+sections against the last retained snapshot with `deepEqualJson` and returns
+`undefined` when they match; `src/agent.ts` then appends the message only when
+it got one. So the lifetime the plugin wants comes for free:
 
-A session is therefore **pinned** the first time its Agent is created
-(`pinSession()` in `applyTo`): the values it resolves to at that moment are
-stored under `sessions[<id>].pin` and are what it keeps. After that:
+- **first turn** — the policy is appended once, at the end of the conversation;
+- **later turns, nothing changed** — nothing is appended;
+- **a level change** — the next step appends the new text, which supersedes the
+  earlier snapshot (`It replaces earlier versions of this context…`);
+- **a countdown change** — nothing is appended, because the countdown is not
+  part of the text.
 
-| Session state | Reads from |
-|---|---|
-| no pin (created after the change) | the current global layer |
-| pinned, no override | its pin |
-| pinned, with an override | the override; the pin stays untouched beneath it |
+### The countdown is not published
 
-Pinning happens once — a second pin for the same session is ignored, so a
-reload cannot re-pin a session to a newer default. A deliberate change in the
-composer still writes a normal override on top, so pinning never blocks what the
-user actually asked for. `resolved.pinned` reports the state to the Client.
-
-The pin is written with the same atomic replace the settings file uses, and a
-failed write only degrades to the previous behaviour (the session follows the
-global layer again); it never breaks the Agent install.
-
-## The cache-reset warning
-
-DSH caches on the request prefix. The section this plugin contributes sits inside
-the assembled system prompt, so changing the asking level or the countdown
-rewrites the prefix and the cache stops matching at that point: the next step
-pays for the whole prefix again instead of the cached part.
-
-The warning is gated on **two** conditions, and both are necessary:
-
-| Gate | Why |
-|---|---|
-| The session is past its first accepted prompt (`blank === false`) | A blank session has no prefix cache, so there is nothing to lose; warning there would only train the user to dismiss the dialog |
-| The write moves the injected text | A patch that resolves to the value already in effect changes nothing, so it must not warn — clearing an override back to an equal global value is the common case |
-
-The second gate is a comparison of `(tier, waitSeconds)`, because the injected
-section depends on exactly those two values. `core.js#invalidatesPrompt` is the
-authority and is unit-tested; `client.js#wouldRewritePrompt` is the browser-side
-mirror, because the dialog has to answer *before* the write and the Host can only
-report state *after* it. The two are checked against each other.
-
-`warnOnCacheReset` is a **deployment-wide preference, not a knob**: it lives in
-the global layer only, `resolveSettings()` always reads it from there, and a
-session-scoped patch that tries to set it is ignored (tested). The dialog's
-*Do not warn again* writes it off, so one decision covers the whole profile.
+0.2.x wrote `(${seconds}s, user can pause)` into the text. That made an
+unrelated setting rewrite the prompt, and the agent never needed the number:
+every value produces the same behaviour. The text now says only that the card
+counts down and the user can pause it. `test/core.test.mjs` asserts the absence,
+and asserts that two renders of one level are byte-identical — the property the
+skip-on-unchanged comparison depends on.
 
 ## Limits
 
@@ -177,12 +181,17 @@ session-scoped patch that tries to set it is ignored (tested). The dialog's
   re-time the card. A *live* adjustment to an already-running countdown is not
   possible through that seam, so "adjustable" means: the duration used by the
   next question.
+- **The policy shares one message with other contributors.** Runtime contexts
+  are merged into a single snapshot per assembly, so this plugin's paragraph
+  sits beside the working-directory, sandbox and approval facts. It cannot
+  control those, and its `order` (900, after the 100–210 range DSH reserves)
+  only decides where its paragraph falls inside that message.
 - **Subagents cannot ask.** `UserQuestionService.assertLiveRoot()` rejects a
   `subagent`-origin agent with `DELEGATED_CALLER`, exactly as the shipped tool
   does. `pending` never bypasses that.
 - **`-1` is still honoured.** A model that passes `timeout: -1` asks for a
   blocking call; the plugin does not override an explicit opt-in.
-- **Per-Agent install, not global.** The tool and section are installed on each
+- **Per-Agent install, not global.** The tool and context are installed on each
   live Agent when it is created and on every Agent already running when the
   plugin loads. An Agent created inside a preset that mounts a *second*
   `ask_user_question` row after activation would still be shadowed, because the
@@ -206,10 +215,16 @@ session-scoped patch that tries to set it is ignored (tested). The dialog's
 | `0.1.1` | DSH `0.2.2-rc.5` | Ship `test/` in `files`, so an installed copy can verify itself |
 | `0.1.2` | DSH `0.2.2-rc.5` | Record both channels as published |
 | `0.2.0` | DSH `0.2.2-rc.5` | Cache-reset warning with a settings opt-out; sessions pin their starting values so a global change only affects new sessions; shorter, uniformly shaped prompt; hover and active states actually paint; no machine paths in shipped files |
+| `0.3.0` | DSH `0.2.2-rc.5` | Policy moved from a prompt section to appended runtime context; the countdown left the text; pins and the cache warning removed; state stores deviations only; editing a default clears the overrides |
 
-`0.2.0` breaks one behaviour on purpose: a session no longer follows the global
-layer live, so changing a default no longer rewrites a conversation already in
-progress. That is why it is a minor bump and not a patch.
+`0.3.0` supersedes two decisions from `0.2.0` on purpose. Pinning existed
+because a global change rewrote a running conversation's cached prefix; once
+the policy is appended context that cost is gone, so the pin (and the 48 dead
+rows it had accumulated) has no reason to exist. The cache warning existed to
+make that same cost visible, so it went with it. `0.3.0` is a minor bump rather
+than a patch because a session no longer keeps values from its creation time:
+editing a default is now felt by every session that does not override it.
+
 
 ## What a UI review changed
 
@@ -244,6 +259,6 @@ this plugin does too.
 | File | Role |
 |---|---|
 | `core.js` | Pure state, resolution, prompt text — the only unit-tested module |
-| `index.js` | Host half: scoped tool + section, `agent/created` wiring, HTTP route |
+| `index.js` | Host half: scoped tool + runtime context, `agent/created` wiring, HTTP route |
 | `client.js` | Browser half: shared store, composer control, settings section, dock row |
 | `test/core.test.mjs` | 32 tests over `core.js` |

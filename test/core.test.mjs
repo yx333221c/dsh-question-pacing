@@ -385,6 +385,26 @@ test('a different level renders a different text', () => {
   assert.equal(rendered.size, TIERS.length, 'each level is distinguishable')
 })
 
+test('changing only the countdown leaves the published text alone', () => {
+  // This is what keeps the context from being appended on a turn that did not
+  // change the policy: DSH compares the rendered text, so an edit that cannot
+  // reach the text cannot trigger an injection.
+  let state = applyPatch(readState(undefined), { scope: 'global', tier: 'often', waitSeconds: 120 })
+  const before = promptSection(resolveSettings(state, 's').tier)
+  state = applyPatch(state, { scope: 'global', waitSeconds: 600 })
+  const after = promptSection(resolveSettings(state, 's').tier)
+  assert.equal(after, before, 'the countdown is not published')
+  assert.equal(resolveSettings(state, 's').waitSeconds, 600, 'the timer did move')
+})
+
+test('changing the level is what makes the next turn publish again', () => {
+  let state = applyPatch(readState(undefined), { scope: 'global', tier: 'balanced' })
+  const before = promptSection(resolveSettings(state, 's').tier)
+  state = applyPatch(state, { scope: 'session', sessionId: 's', tier: 'mandatory' })
+  const after = promptSection(resolveSettings(state, 's').tier)
+  assert.notEqual(after, before, 'a level change must re-publish')
+})
+
 test('the three rules share one what-you-see / what-it-means shape', () => {
   const rules = promptSection('balanced').split('\n').filter(line => line.startsWith('- **'))
   assert.equal(rules.length, 3, 'exactly three rules')

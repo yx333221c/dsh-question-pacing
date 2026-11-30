@@ -19,7 +19,9 @@ freely it should reach for it.
 - **The prompt promises it.** A per-session instruction tells the agent that a
   pending result is not permission, that the question stays open, and how the
   current level wants it to behave. That promise is why the tool becomes safe
-  to use again.
+  to use again. It is delivered as runtime context at the end of the
+  conversation, not as part of the system prompt: the first turn carries it,
+  and a later turn carries it again only after the level changed.
 - **Five asking levels**, from `Never ask` to `Always ask`, on a control in the
   composer tool row beside the model selector.
 - **Global defaults plus per-session overrides**, resolved per knob: a session
@@ -33,32 +35,23 @@ The trigger shows the current level and countdown; a warning dot means this
 session overrides something, and the trigger turns error-coloured with the
 reason in its tooltip if the Host cannot be reached.
 
-**Settings → Question pacing** sets what **new** sessions start with, and holds
-the *Warn before a mid-session change* switch described below. A session already
-running keeps the values it started with — editing the default never reaches
-back into a conversation in progress.
+**Settings → Question pacing** sets the default every session that has no
+override of its own follows. Editing a default also clears the per-session
+overrides, so every session agrees with the value you just set — the note under
+the controls says so. Sessions that never overrode anything occupy no space in
+the settings file at all.
 
 A question that nobody answers keeps a row above the composer — **1 组未回复的问题**
 / *1 unanswered question* — listing every question still open in this session.
 Choose one to reopen its card and answer. (The composer seat shows only one
 question card at a time, which is why this row exists.)
 
-### Changing it mid-conversation costs a cache re-read
+### What a change costs
 
-DSH caches on the request prefix. This plugin's instruction sits inside that
-prefix, so changing the asking level or countdown mid-conversation rewrites the
-prefix and the next step re-reads what it had cached — one extra full input on
-that step.
-
-For scale, `deepseek-v4.1-flash` bills input : cache-read : output at
-**1 : 0.02 : 4** CNY per million tokens, so re-reading a prefix costs about as
-much as 50 cached reads of the same size. Other providers price it differently;
-the ratio is what matters.
-
-A session that has already sent a prompt therefore asks before applying. There is
-no "don't ask again" in that dialog — it is a cost you are choosing, not a
-notification to dismiss. To turn the warning off, or to set what new sessions
-start with, go to **Settings**.
+The injected instruction lives at the end of the conversation rather than in the
+cached prefix, so editing a setting never invalidates the prompt cache. A level
+change is published on the next turn as one short message; a countdown change is
+published not at all, because the agent is never told how long the card waits.
 
 | Level | The agent asks… |
 |---|---|
@@ -151,7 +144,8 @@ node --check core.js
 node --test
 ```
 
-`core.js` holds every pure function — level and duration resolution, the layered
-state, the prompt text — covered by `test/core.test.mjs`. `docs/DETAIL.md`
+`core.js` holds every pure function — level resolution, the deviation-only
+state, the context text — covered by `test/core.test.mjs`. `docs/DETAIL.md`
 explains why the tool is shadowed per Agent scope instead of patching a preset,
-and why the schema must keep the `timeout` parameter.
+why the schema must keep the `timeout` parameter, and why the asking policy is
+runtime context rather than a prompt section.
