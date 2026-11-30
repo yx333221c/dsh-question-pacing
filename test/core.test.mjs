@@ -3,7 +3,6 @@ import { test } from 'node:test'
 import {
   DEFAULT_TIER,
   DEFAULT_WAIT_SECONDS,
-  DEFAULT_WARN_ON_RESET,
   MAX_WAIT_SECONDS,
   MIN_WAIT_SECONDS,
   STATE_VERSION,
@@ -13,13 +12,9 @@ import {
   clampTier,
   clampWaitSeconds,
   hasOverride,
-  hasPin,
-  invalidatesPrompt,
   isEmptyScope,
   isTier,
-  needsCacheWarning,
   normalizeScope,
-  pinSession,
   promptSection,
   readState,
   resolveSettings,
@@ -151,6 +146,16 @@ test('writeState writes no global key when nothing is configured', () => {
   assert.deepEqual(serialized.sessions, {})
 })
 
+test('a session with no deviation occupies no space in the file', () => {
+  // The whole point of storing only deviations: reading a session back must not
+  // create a row for it. 0.2.x wrote one per session and the file grew forever.
+  const state = readState(undefined)
+  assert.equal(state.sessions.size, 0)
+  assert.deepEqual(writeState(state).sessions, {})
+  assert.equal(resolveSettings(state, 'never-touched').tier, DEFAULT_TIER)
+  assert.equal(writeState(state).sessions['never-touched'], undefined)
+})
+
 test('resolveSettings layers session over global per knob', () => {
   const state = seeded()
   const merged = resolveSettings(state, 's1')
@@ -243,6 +248,107 @@ test('applyPatch clamps an out-of-range countdown', () => {
   assert.equal(state.global.waitSeconds, MIN_WAIT_SECONDS)
 })
 
+/* ------------------------------------------------------------------ *
+ * The global layer is a default, not a snapshot
+ * ------------------------------------------------------------------ */
+
+test('a session with no override follows a later global change', () => {
+  // No third layer exists any more: the session reads the global value live.
+  let state = applyPatch(readState(undefined), { scope: 'global', tier: 'minimal' })
+  assert.equal(resolveSettings(state, 'live').tier, 'minimal')
+  state = applyPatch(state, { scope: 'global', tier: 'mandatory' })
+  assert.equal(resolveSettings(state, 'live').tier, 'mandatory')
+})
+
+test('changing a global default discards every session override', () => {
+  let state = seeded()
+  assert.equal(state.sessions.size, 1, 'the fixture starts with one override')
+  state = applyPatch(state, { scope: 'global', tier: 'mandatory' })
+  assert.equal(state.sessions.size, 0, 'the new default governs every session')
+  assert.equal(resolveSettings(state, 's1').tier, 'mandatory')
+  assert.equal(resolveSettings(state, 's1').sessionTier, false)
+})
+
+test('a global patch that changes nothing keeps the session overrides', () => {
+  // Re-picking the value already stored must not be read as "reset everything":
+  // the click is a no-op for the default, so it cannot silently wipe overrides.
+  let state = seeded()
+  state = applyPatch(state, { scope: 'global', tier: 'often' })
+  assert.equal(state.sessions.size, 1, 'the override survives an unchanged default')
+  assert.equal(resolveSettings(state, 's1').tier, 'minimal')
+
+  state = applyPatch(state, { scope: 'global', tier: 'often', waitSeconds: 300 })
+  assert.equal(state.sessions.size, 1, 'an identical pair changes nothing either')
+})
+
+test('changing only the countdown also discards the overrides', () => {
+  let state = seeded()
+  state = applyPatch(state, { scope: 'global', waitSeconds: 60 })
+  assert.equal(state.sessions.size, 0)
+  assert.equal(resolveSettings(state, 's1').waitSeconds, 60)
+})
+
+test('clearing the global layer is a change and resets the overrides', () => {
+  let state = seeded()
+  state = applyPatch(state, { scope: 'global', tier: null, waitSeconds: null })
+  assert.equal(state.sessions.size, 0)
+  assert.equal(resolveSettings(state, 's1').tier, DEFAULT_TIER)
+})
+
+test('a session override written after the reset survives the next global read', () => {
+  let state = seeded()
+  state = applyPatch(state, { scope: 'global', tier: 'mandatory' })
+  state = applyPatch(state, { scope: 'session', sessionId: 's1', tier: 'rarely' })
+  assert.equal(resolveSettings(state, 's1').tier, 'rarely')
+  assert.equal(resolveSettings(state, 's2').tier, 'mandatory')
+})
+
+test('the reset is serialized away: no session rows survive it', () => {
+  let state = seeded()
+  state = applyPatch(state, { scope: 'global', waitSeconds: 600 })
+  const serialized = writeState(state)
+  assert.deepEqual(serialized.sessions, {})
+  assert.deepEqual(serialized.global, { tier: 'often', waitSeconds: 600 })
+})
+
+/* ------------------------------------------------------------------ *
+ * Migrating a 0.2.x file
+ * ------------------------------------------------------------------ */
+
+test('a 0.2.x pin is dropped, the override it was layered under survives', () => {
+  const legacy = {
+    version: 2,
+    global: { tier: 'often' },
+    sessions: {
+      pinned: { pin: { tier: 'balanced', waitSeconds: 120 } },
+      overriding: { tier: 'minimal', pin: { tier: 'often', waitSeconds: 120 } },
+    },
+  }
+  const state = readState(legacy)
+  assert.equal(state.sessions.has('pinned'), false, 'a pin-only row carries no deviation and disappears')
+  assert.deepEqual(state.sessions.get('overriding'), { tier: 'minimal' }, 'the real override is kept')
+  assert.equal(resolveSettings(state, 'pinned').tier, 'often', 'the dropped row now follows the default')
+})
+
+test('a 0.2.x warning preference is dropped from the global layer', () => {
+  const state = readState({ version: 2, global: { tier: 'often', warnOnCacheReset: false } })
+  assert.deepEqual(state.global, { tier: 'often' })
+  assert.equal('warnOnCacheReset' in state.global, false)
+  assert.deepEqual(writeState(state).global, { tier: 'often' })
+})
+
+test('migrating a legacy file and writing it back removes the dead keys', () => {
+  const legacy = {
+    version: 2,
+    global: { tier: 'often', warnOnCacheReset: true },
+    sessions: { a: { pin: { tier: 'balanced' }, tier: 'minimal' }, b: { pin: { waitSeconds: 60 } } },
+  }
+  const rewritten = writeState(readState(legacy))
+  assert.equal(rewritten.version, STATE_VERSION)
+  assert.deepEqual(rewritten.global, { tier: 'often' })
+  assert.deepEqual(rewritten.sessions, { a: { tier: 'minimal' } })
+})
+
 test('every level has policy text that names it', () => {
   for (const tier of TIERS) {
     const text = tierPolicy(tier)
@@ -255,16 +361,32 @@ test('an unknown level falls back to the middle policy', () => {
   assert.equal(tierPolicy('bogus'), tierPolicy(DEFAULT_TIER))
 })
 
-test('the prompt section states the countdown and the pending contract', () => {
-  const text = promptSection('balanced', 90)
+test('the context text states the pending contract without a countdown', () => {
+  const text = promptSection('balanced')
   assert.match(text, /ask_user_question/)
-  assert.match(text, /90s/, 'the effective countdown is published')
   assert.match(text, /pending/)
   assert.match(text, /never blocks/)
+  // The countdown is a Host-side timer the agent does not need to know about,
+  // and publishing it made an unrelated setting rewrite the prompt.
+  assert.doesNotMatch(text, /\d+\s*s\b/, 'no published duration')
+  assert.doesNotMatch(text, /second/i, 'no published duration')
+})
+
+test('the same level always renders the same text', () => {
+  // This is what lets DSH skip the append: an unchanged level must produce a
+  // byte-identical contribution, or every turn would append again.
+  for (const tier of TIERS) {
+    assert.equal(promptSection(tier), promptSection(tier))
+  }
+})
+
+test('a different level renders a different text', () => {
+  const rendered = new Set(TIERS.map(tier => promptSection(tier)))
+  assert.equal(rendered.size, TIERS.length, 'each level is distinguishable')
 })
 
 test('the three rules share one what-you-see / what-it-means shape', () => {
-  const rules = promptSection('balanced', 120).split('\n').filter(line => line.startsWith('- **'))
+  const rules = promptSection('balanced').split('\n').filter(line => line.startsWith('- **'))
   assert.equal(rules.length, 3, 'exactly three rules')
   for (const rule of rules) {
     // Every rule opens with a bold outcome and an arrow, so the model scans one
@@ -276,190 +398,23 @@ test('the three rules share one what-you-see / what-it-means shape', () => {
   assert.match(rules[2], /selected/)
 })
 
-test('the prompt section stays compact enough to sit on every request', () => {
-  // It is prepended to every step; past roughly this size the cost stops buying
-  // behaviour. The first draft was 917 characters.
+test('the context text stays compact enough to append to a conversation', () => {
+  // It is now a history message, not a prefix, but it still costs tokens each
+  // time the level changes. The first draft was 917 characters.
   for (const tier of TIERS) {
-    const text = promptSection(tier, 120)
-    assert.ok(text.length < 800, `${tier} section is ${String(text.length)} chars`)
+    const text = promptSection(tier)
+    assert.ok(text.length < 800, `${tier} text is ${String(text.length)} chars`)
   }
 })
 
 test('the pending rule keeps all three of its obligations', () => {
-  const pendingRule = promptSection('balanced', 120).split('\n').find(line => line.includes('pending'))
+  const pendingRule = promptSection('balanced').split('\n').find(line => line.includes('pending'))
   assert.match(pendingRule, /not permission/i, 'pending is not permission')
   assert.match(pendingRule, /never re-ask/i, 'do not re-ask in the same turn')
   assert.match(pendingRule, /stays answerable/i, 'the question survives the timeout')
 })
 
-test('the prompt section embeds the level policy', () => {
-  const text = promptSection('mandatory', 120)
+test('the context text embeds the level policy', () => {
+  const text = promptSection('mandatory')
   assert.ok(text.includes(tierPolicy('mandatory')))
-})
-
-test('the prompt section clamps a nonsense countdown instead of printing it', () => {
-  assert.match(promptSection('balanced', 'junk'), /120s/)
-  assert.match(promptSection('balanced', 1), /10s/)
-})
-
-/* ------------------------------------------------------------------ *
- * Pinning: a global change must not reach into a running session
- * ------------------------------------------------------------------ */
-
-test('an unpinned session follows the global layer live', () => {
-  const state = applyPatch(readState(undefined), { scope: 'global', tier: 'mandatory' })
-  assert.equal(resolveSettings(state, 'live').tier, 'mandatory')
-})
-
-test('a pinned session keeps its own values when the global default changes', () => {
-  let state = readState(undefined)
-  state = pinSession(state, 'live', resolveSettings(state, 'live'))
-  assert.equal(hasPin(state, 'live'), true)
-
-  state = applyPatch(state, { scope: 'global', tier: 'mandatory', waitSeconds: 600 })
-  const live = resolveSettings(state, 'live')
-  assert.equal(live.tier, 'balanced', 'the running session is unchanged')
-  assert.equal(live.waitSeconds, 120)
-  assert.equal(live.pinned, true)
-})
-
-test('a session created after the change takes the new global value', () => {
-  let state = readState(undefined)
-  state = pinSession(state, 'live', resolveSettings(state, 'live'))
-  state = applyPatch(state, { scope: 'global', tier: 'mandatory', waitSeconds: 600 })
-
-  const fresh = resolveSettings(state, 'created-later')
-  assert.equal(fresh.tier, 'mandatory')
-  assert.equal(fresh.waitSeconds, 600)
-  assert.equal(fresh.pinned, false)
-})
-
-test('pinning twice keeps the first value', () => {
-  let state = readState(undefined)
-  state = pinSession(state, 'live', { tier: 'balanced', waitSeconds: 120 })
-  state = applyPatch(state, { scope: 'global', tier: 'often' })
-  state = pinSession(state, 'live', { tier: 'often', waitSeconds: 120 })
-  assert.equal(resolveSettings(state, 'live').tier, 'balanced', 'the later pin does not overwrite')
-})
-
-test('an explicit session override still beats the pin', () => {
-  let state = readState(undefined)
-  state = pinSession(state, 'live', resolveSettings(state, 'live'))
-  state = applyPatch(state, { scope: 'session', sessionId: 'live', tier: 'minimal' })
-  assert.equal(resolveSettings(state, 'live').tier, 'minimal', 'a deliberate change wins over the pin')
-  assert.equal(resolveSettings(state, 'live').sessionTier, true)
-})
-
-test('pinSession ignores an unusable session id or empty values', () => {
-  const state = readState(undefined)
-  // An unusable id is returned untouched (same reference, no work done).
-  assert.equal(pinSession(state, undefined, { tier: 'often' }), state)
-  assert.equal(pinSession(state, '   ', { tier: 'often' }), state)
-  // Empty or unusable VALUES leave the state semantically unchanged: no pin.
-  for (const values of [{}, undefined, { tier: 'bogus' }, { waitSeconds: 'zzz' }]) {
-    const next = pinSession(state, 'live', values)
-    assert.equal(hasPin(next, 'live'), false, `values ${JSON.stringify(values)} must not pin`)
-    assert.equal(next.sessions.has('live'), false)
-  }
-})
-
-test('a pin survives a write/read round trip', () => {
-  let state = readState(undefined)
-  state = pinSession(state, 'live', { tier: 'rarely', waitSeconds: 60 })
-  const restored = readState(JSON.parse(JSON.stringify(writeState(state))))
-  const resolved = resolveSettings(restored, 'live')
-  assert.equal(resolved.tier, 'rarely')
-  assert.equal(resolved.waitSeconds, 60)
-  assert.equal(resolved.pinned, true)
-})
-
-test('a scope holding only a pin is not empty', () => {
-  assert.equal(isEmptyScope({ pin: { tier: 'often' } }), false)
-})
-
-test('a session with both a pin and an override keeps them separate', () => {
-  let state = readState({ version: STATE_VERSION, global: { tier: 'often' } })
-  state = pinSession(state, 'live', { tier: 'often', waitSeconds: 120 })
-  state = applyPatch(state, { scope: 'session', sessionId: 'live', waitSeconds: 300 })
-  const stored = state.sessions.get('live')
-  assert.deepEqual(stored.pin, { tier: 'often', waitSeconds: 120 }, 'the pin is untouched')
-  assert.equal(stored.waitSeconds, 300, 'the override is separate')
-  assert.equal(resolveSettings(state, 'live').waitSeconds, 300)
-})
-
-test('a garbage pin is discarded rather than trusted', () => {
-  for (const bad of ['x', 42, [], {}, { tier: 'bogus' }, { waitSeconds: 'zzz' }]) {
-    const state = readState({ version: STATE_VERSION, sessions: { s: { pin: bad } } })
-    const stored = state.sessions.get('s')
-    assert.equal(stored?.pin, undefined, `pin ${JSON.stringify(bad)} must not be stored`)
-  }
-})
-
-test('a different tier or countdown invalidates the prompt', () => {
-  const before = { tier: 'balanced', waitSeconds: 120 }
-  assert.equal(invalidatesPrompt(before, { tier: 'often', waitSeconds: 120 }), true)
-  assert.equal(invalidatesPrompt(before, { tier: 'balanced', waitSeconds: 300 }), true)
-})
-
-test('an identical resolution invalidates nothing', () => {
-  const before = { tier: 'balanced', waitSeconds: 120 }
-  assert.equal(invalidatesPrompt(before, { tier: 'balanced', waitSeconds: 120 }), false)
-})
-
-test('the warning needs both a primed session and a changed prompt', () => {
-  const before = { tier: 'balanced', waitSeconds: 120 }
-  const after = { tier: 'often', waitSeconds: 120 }
-  assert.equal(needsCacheWarning(before, after, true), true)
-  assert.equal(needsCacheWarning(before, after, false), false, 'a blank session has no cache to lose')
-  assert.equal(needsCacheWarning(before, before, true), false, 'no change costs nothing')
-  assert.equal(needsCacheWarning(before, after, undefined), false, 'an unknown session is treated as new')
-})
-
-test('the warning preference defaults to on', () => {
-  assert.equal(DEFAULT_WARN_ON_RESET, true)
-  assert.equal(resolveSettings(readState(undefined), 'any').warnOnCacheReset, true)
-})
-
-test('the warning preference survives a round trip', () => {
-  const state = applyPatch(readState(undefined), { scope: 'global', warnOnCacheReset: false })
-  assert.equal(state.global.warnOnCacheReset, false)
-  const reloaded = readState(JSON.parse(JSON.stringify(writeState(state))))
-  assert.equal(resolveSettings(reloaded, 'any').warnOnCacheReset, false)
-})
-
-test('the preference is deployment-wide, never a session override', () => {
-  const state = applyPatch(readState(undefined), {
-    scope: 'session',
-    sessionId: 's1',
-    warnOnCacheReset: false,
-  })
-  assert.equal(state.sessions.has('s1'), false, 'a session patch cannot store the preference')
-  assert.equal(resolveSettings(state, 's1').warnOnCacheReset, true, 'it still follows the global value')
-})
-
-test('a non-boolean preference falls back to the default, not to false', () => {
-  for (const bad of ['false', 0, 1, null, {}, 'yes']) {
-    const state = readState({ version: STATE_VERSION, global: { warnOnCacheReset: bad } })
-    assert.equal(
-      resolveSettings(state, 'x').warnOnCacheReset,
-      true,
-      `garbage ${JSON.stringify(bad)} must not silently disable the warning`,
-    )
-  }
-})
-
-test('the preference does not disturb the two knobs', () => {
-  let state = applyPatch(readState(undefined), { scope: 'global', tier: 'often', waitSeconds: 300 })
-  state = applyPatch(state, { scope: 'session', sessionId: 's1', tier: 'minimal' })
-  state = applyPatch(state, { scope: 'global', warnOnCacheReset: false })
-  const resolved = resolveSettings(state, 's1')
-  assert.equal(resolved.tier, 'minimal', 'the session tier survives')
-  assert.equal(resolved.waitSeconds, 300, 'the global countdown survives')
-  assert.equal(resolved.warnOnCacheReset, false)
-  assert.equal(resolved.sessionTier, true, 'the override marker still reflects only the knobs')
-})
-
-test('a scope holding only the preference is not an empty override', () => {
-  assert.equal(isEmptyScope({ warnOnCacheReset: false }), false)
-  assert.equal(isEmptyScope({}), true)
 })

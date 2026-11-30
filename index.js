@@ -15,8 +15,21 @@
  * A registration on each Agent's own scope shadows the preset's tool instead:
  * `tools.view()` gives the viewing scope's own layer the last word, and the
  * registration is owned by that Agent, so disposal restores the shipped tool.
- * The same mechanism makes the prompt section scoped, so this policy never
- * leaks into Agents the plugin did not install on.
+ * The same mechanism makes the policy contribution scoped, so it never leaks
+ * into Agents the plugin did not install on.
+ *
+ * ## Why runtime context instead of a prompt section
+ *
+ * `systemPrompt.section()` writes into the system prompt — the cached prefix of
+ * every request. `systemPrompt.context()` instead becomes a user message
+ * appended to the history, and `dsh-agent-loop` appends it only when its text
+ * differs from the last retained snapshot. That gives the lifetime this plugin
+ * wants for free: the first turn carries the policy at the end of the
+ * conversation, and a later turn carries it again only after the asking level
+ * changed. Nothing is ever rewritten in place, so no prefix cache is lost.
+ *
+ * The published text depends on the asking level alone. The countdown stays a
+ * Host-side timer the agent has no reason to know about.
  *
  * The definition mirrors the shipped timed tool's schema because the
  * `userQuestions` projection decides a call is answerable by looking for the
@@ -37,9 +50,7 @@ import {
   WAIT_CHOICES,
   applyPatch,
   clampWaitSeconds,
-  hasPin,
   isTier,
-  pinSession,
   promptSection,
   readState,
   resolveSettings,
@@ -55,11 +66,24 @@ export const inject = ['tools']
 /** Model-facing tool name this plugin shadows. */
 const TOOL_NAME = 'ask_user_question'
 
-/** Prompt section name; a stable name is also what keeps a reinstall from duplicating it. */
-const SECTION_NAME = 'question-pacing:policy'
+/**
+ * Runtime-context contribution name.
+ *
+ * A stable name is what keeps a reinstall from duplicating the entry, and what
+ * lets a scoped registration shadow a global one in the same assembly.
+ */
+const CONTEXT_NAME = 'question-pacing:policy'
 
-/** Section placement: with the other policies, before the tool descriptions. */
-const SECTION_ORDER = 550
+/**
+ * Placement among the other runtime contexts.
+ *
+ * `CONTEXT_ORDERS` runs 100–210 (working directory, sandbox and approval
+ * policy, subagent delegation, process paths). Asking policy is an instruction
+ * rather than a fact about the environment, so it goes after all of them; the
+ * value is high and fixed rather than derived, because a context position is
+ * not part of the published `PromptContextOrderName` set.
+ */
+const CONTEXT_ORDER = 900
 
 const STATE_FILE = 'question-pacing.json'
 const ROUTE_BASE = '/question-pacing/api'
@@ -288,9 +312,15 @@ export function apply(ctx) {
   /**
    * Install this plugin's two contributions on one Agent's own scope.
    *
-   * Both read live settings when used — the section text is a provider
+   * Both read live settings when used — the context text is a provider
    * function and the tool's default wait is read per call — so a settings
    * change takes effect at the next step without reinstalling anything.
+   *
+   * The policy goes in as runtime context, not as a prompt section: DSH
+   * appends context to the history as a user message and skips the append when
+   * the text is unchanged, so the first turn carries it and a later turn
+   * carries it again only after the level changed. A system-prompt section
+   * would instead sit in the cached prefix and be rewritten in place.
    * @param agent - live Agent.
    * @returns a disposer, or undefined when nothing was installed.
    */
@@ -298,16 +328,13 @@ export function apply(ctx) {
     /** @type {Array<() => void>} */
     const disposers = []
     try {
-      // Prompt policy: scoped to this Agent, so the global prompt is untouched.
+      // Asking policy: scoped to this Agent, so the global prompt is untouched.
       const systemPrompt = agent.ctx.get('systemPrompt')
       if (systemPrompt !== undefined) {
-        disposers.push(systemPrompt.section({
-          name: SECTION_NAME,
-          order: SECTION_ORDER,
-          text: () => {
-            const settings = settingsOf(agent)
-            return promptSection(settings.tier, settings.waitSeconds)
-          },
+        disposers.push(systemPrompt.context({
+          name: CONTEXT_NAME,
+          order: CONTEXT_ORDER,
+          text: () => promptSection(settingsOf(agent).tier),
         }))
       }
 
@@ -379,31 +406,8 @@ export function apply(ctx) {
     return dispose
   }
 
-  /**
-   * Freeze one Agent's starting values the first time it is seen.
-   *
-   * Without this, a session that stored no override re-read the global layer on
-   * every step, so editing the global default silently rewrote a conversation
-   * already in progress. Pinning at creation makes the global layer what it
-   * says it is: the starting point for sessions created afterwards.
-   * @param agent - live Agent whose settings to pin.
-   */
-  const pinAgent = agent => {
-    const key = sessionIdOf(agent)
-    if (key === undefined) return
-    if (hasPin(state, key)) return
-    const next = pinSession(state, key, settingsOf(agent))
-    if (next === state) return
-    state = next
-    // Persist in the background: a failed pin only costs the old behaviour.
-    void persist(next).catch(error => {
-      logger?.warn('could not pin question pacing for %s: %o', key, error)
-    })
-  }
-
   /** Apply the current install to one Agent, replacing an earlier one. */
   const applyTo = agent => {
-    pinAgent(agent)
     const previous = installed.get(agent.id)
     installed.delete(agent.id)
     if (previous !== undefined) {

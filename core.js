@@ -12,11 +12,30 @@
  * Both resolve `session > global`, per knob rather than per object, so a
  * session that only changes its tier keeps following the global countdown.
  *
+ * ## Only deviations are stored
+ *
+ * A scope holds a knob solely when the user picked a value there. Nothing
+ * records "what the value happened to be" — that is why the file stays small
+ * no matter how many sessions exist. Changing a global default therefore
+ * reaches every session that never deviated from it, which is the intended
+ * behaviour: the global layer is the default, not a snapshot.
+ *
+ * Changing a global default additionally discards every session override.
+ * The user asked for a new default; keeping per-session copies of the old one
+ * would leave sessions disagreeing with the setting they just edited.
+ *
+ * ## The published text depends on the level alone
+ *
+ * `promptSection` is contributed as runtime context, which DSH appends to the
+ * history only when its text changes. The countdown is deliberately absent
+ * from that text: the agent does not need to know how long the card waits,
+ * and leaving it out means editing the countdown never rewrites the prompt.
+ *
  * @module dsh-question-pacing/core
  */
 
 /** Persisted layout version. A file from another version is normalized, never rejected. */
-export const STATE_VERSION = 2
+export const STATE_VERSION = 3
 
 /**
  * The five asking levels, in ascending order of how readily the agent should
@@ -34,55 +53,11 @@ export const WAIT_CHOICES = [30, 60, 120, 300, 600]
 /** Countdown used when nothing is configured, in seconds. */
 export const DEFAULT_WAIT_SECONDS = 120
 
-/**
- * Whether to warn before a mid-session change, defaulting to on.
- *
- * Changing the injection mid-session rewrites the prompt prefix, so DSH's
- * prefix cache misses and the step pays a full re-read. The warning exists
- * because that cost is invisible at the moment of the click.
- */
-export const DEFAULT_WARN_ON_RESET = true
-
 /** Lower bound for a stored countdown: below this the user cannot read the card. */
 export const MIN_WAIT_SECONDS = 10
 
 /** Upper bound for a stored countdown: the Host timer ceiling is far larger, but a day-long wait is not a countdown. */
 export const MAX_WAIT_SECONDS = 7200
-
-/**
- * Whether a write changes the text this plugin injects into the prompt.
- *
- * This is the whole reason the warning exists. DSH caches on the request
- * prefix, and this section sits inside the system prompt — early in the
- * sequence. Rewriting one character of it invalidates the cache from that
- * point on, so a step that would have re-read a cached prefix pays for the
- * whole prefix again. A write that leaves the injected text byte-identical,
- * such as clearing an override back to the value it already resolved to, costs
- * nothing and must not warn.
- *
- * @param before - settings in effect before the write.
- * @param after - settings in effect after the write.
- * @returns whether the injected section text differs.
- */
-export function invalidatesPrompt(before, after) {
-  return promptSection(before?.tier, before?.waitSeconds) !== promptSection(after?.tier, after?.waitSeconds)
-}
-
-/**
- * Decide whether a write needs a cache warning.
- *
- * Two conditions must both hold: the write moves the injected text, and the
- * session is past its first turn. A blank session has no cache to lose, so
- * warning there would train the user to dismiss the dialog.
- *
- * @param before - settings in effect before the write.
- * @param after - settings in effect after the write.
- * @param primed - whether this session already sent a prompt.
- * @returns whether to warn before applying.
- */
-export function needsCacheWarning(before, after, primed) {
-  return primed === true && invalidatesPrompt(before, after)
-}
 
 /**
  * Whether a value names a known level.
@@ -136,11 +111,11 @@ function clampRange(seconds) {
 }
 
 /**
- * Read one scope's stored overrides, dropping anything unset.
+ * Read one scope's stored deviations, dropping anything unset.
  *
- * An override is stored only for a knob the user actually changed, which is
- * what keeps "unset follows the global default" recoverable: clearing a knob
- * removes it, it never becomes a stored copy of the current global value.
+ * A knob is stored only when the user picked a value there, which is what keeps
+ * "unset follows the global default" recoverable: clearing a knob removes it,
+ * it never becomes a stored copy of the current global value.
  * @param value - candidate scope object from JSON.
  * @returns an object with zero, one or both knobs, or undefined when empty.
  */
@@ -150,39 +125,17 @@ export function normalizeScope(value) {
   if (isTier(value.tier)) scope.tier = value.tier
   const seconds = toSeconds(value.waitSeconds)
   if (seconds !== undefined) scope.waitSeconds = clampRange(seconds)
-  // Only a real boolean is stored: `warn` is a preference, and a corrupted
-  // value must fall back to the default rather than to `false`.
-  if (typeof value.warnOnCacheReset === 'boolean') scope.warnOnCacheReset = value.warnOnCacheReset
-  // `pin` freezes what a session resolved to, so a later global change cannot
-  // reach into a running conversation. It is read but never merged away.
-  const pin = normalizePin(value.pin)
-  if (pin !== undefined) scope.pin = pin
   return Object.keys(scope).length === 0 ? undefined : scope
 }
 
 /**
- * Read one session's pinned starting values.
- * @param value - candidate pin object.
- * @returns `{tier?, waitSeconds?}`, or undefined when it pins nothing.
- */
-function normalizePin(value) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const pin = {}
-  if (isTier(value.tier)) pin.tier = value.tier
-  const seconds = toSeconds(value.waitSeconds)
-  if (seconds !== undefined) pin.waitSeconds = clampRange(seconds)
-  return Object.keys(pin).length === 0 ? undefined : pin
-}
-
-/**
- * Whether one scope carries no override.
+ * Whether one scope carries no deviation.
  * @param scope - normalized scope or undefined.
  * @returns true when the scope changes nothing.
  */
 export function isEmptyScope(scope) {
   return scope === undefined
-    || (scope.tier === undefined && scope.waitSeconds === undefined
-      && scope.warnOnCacheReset === undefined && scope.pin === undefined)
+    || (scope.tier === undefined && scope.waitSeconds === undefined)
 }
 
 /**
@@ -205,6 +158,12 @@ export function sessionKeyOf(value) {
  * Never throws and never reports a problem: an unreadable file and a file with
  * nothing configured both mean "defaults", which is the state that cannot
  * surprise the user.
+ *
+ * A file written by 0.2.x carries two keys this version no longer has: a
+ * session `pin` and a `warnOnCacheReset` preference. Both are dropped here, so
+ * the first read of an old file cleans it up rather than carrying dead weight
+ * forward. Session overrides survive; the pins they were layered under do not,
+ * which is the whole point of the change.
  * @param value - parsed JSON, or anything else.
  * @returns `{ version, global, sessions }` with a real `Map`.
  */
@@ -230,7 +189,8 @@ export function readState(value) {
  * Serialize state for disk.
  *
  * Empty scopes are omitted so the file states only real decisions, and a
- * cleared knob leaves no residue.
+ * cleared knob leaves no residue. A session with no deviation is absent
+ * entirely rather than stored as a copy of the defaults.
  * @param state - read or edited state.
  * @returns plain JSON data.
  */
@@ -248,18 +208,12 @@ export function writeState(state) {
 
 /**
  * Resolve the effective knobs for one session.
- * @param state - current state.
- * @param sessionId - session identity, or undefined for the global view.
- * @returns the effective values plus whether each came from the session.
- */
-/**
- * Resolve the effective knobs for one session.
  *
- * A session that stores an override uses it. A session that stores a `pin`
- * keeps the values it resolved to when it was pinned, so a later change to the
- * global defaults does not reach back and alter a conversation already in
- * flight — the global layer is the starting point for new sessions, not a
- * lever over running ones.
+ * A session that stores a value uses it; every knob it does not store follows
+ * the global layer; a knob stored in neither falls back to the built-in
+ * default. There is no third layer: a session never remembers "the value the
+ * default had when I was created", so editing the default is felt by every
+ * session that never deviated from it.
  *
  * @param state - current state.
  * @param sessionId - session identity, or undefined for the global view.
@@ -269,29 +223,18 @@ export function resolveSettings(state, sessionId) {
   const global = normalizeScope(state?.global) ?? {}
   const key = sessionKeyOf(sessionId)
   const session = key === undefined ? undefined : normalizeScope(state?.sessions?.get(key))
-  const pin = session?.pin
-  // A pin supplies the value a session started with; an explicit override on
-  // top of it still wins, so pinning never blocks a deliberate change.
-  const baseTier = pin?.tier !== undefined ? pin.tier : global.tier
-  const baseWait = pin?.waitSeconds !== undefined ? pin.waitSeconds : global.waitSeconds
   const sessionTier = session?.tier !== undefined
   const sessionWait = session?.waitSeconds !== undefined
   return {
-    tier: clampTier(sessionTier ? session.tier : baseTier),
-    waitSeconds: clampWaitSeconds(sessionWait ? session.waitSeconds : baseWait),
+    tier: clampTier(sessionTier ? session.tier : global.tier),
+    waitSeconds: clampWaitSeconds(sessionWait ? session.waitSeconds : global.waitSeconds),
     sessionTier,
     sessionWait,
-    pinned: pin !== undefined,
-    // A preference, not a knob: it is not scoped per session, so the global
-    // value always wins and the composer never shows an override marker for it.
-    warnOnCacheReset: typeof global.warnOnCacheReset === 'boolean'
-      ? global.warnOnCacheReset
-      : DEFAULT_WARN_ON_RESET,
   }
 }
 
 /**
- * Whether one session stores any override at all.
+ * Whether one session stores any deviation at all.
  * @param state - current state.
  * @param sessionId - session identity.
  * @returns true when the session overrides at least one knob.
@@ -303,10 +246,17 @@ export function hasOverride(state, sessionId) {
 }
 
 /**
- * Apply one patch to the state in place, returning the new state.
+ * Apply one patch to the state, returning the new state.
  *
  * `null` clears a knob. Clearing the last knob drops the session entry, so the
  * session returns to following the global defaults rather than pinning them.
+ *
+ * A global patch that actually changes the defaults also discards every
+ * session deviation. The user just restated what the default should be, so
+ * every session has to agree with it — keeping the old per-session values
+ * would leave the settings page describing something the sessions ignore.
+ * A global patch that changes nothing leaves the session entries alone.
+ *
  * @param state - state to copy.
  * @param patch - `{ scope, sessionId, tier, waitSeconds }`; `scope` is 'global' or 'session'.
  * @returns the updated state, or the same state when the patch is unusable.
@@ -314,71 +264,40 @@ export function hasOverride(state, sessionId) {
 export function applyPatch(state, patch) {
   if (patch === null || typeof patch !== 'object') return state
   const current = readState(writeState(state))
-  const target = patch.scope === 'session' ? normalizeScope(patchTarget(current, patch.sessionId)) : current.global
-  if (patch.scope === 'session' && sessionKeyOf(patch.sessionId) === undefined) return state
-  const next = { ...target }
-  if (patch.tier === null) delete next.tier
-  else if (isTier(patch.tier)) next.tier = patch.tier
-  if (patch.waitSeconds === null) delete next.waitSeconds
-  else if (patch.waitSeconds !== undefined) {
-    const seconds = toSeconds(patch.waitSeconds)
-    if (seconds !== undefined) next.waitSeconds = clampRange(seconds)
-  }
   if (patch.scope === 'session') {
     const key = sessionKeyOf(patch.sessionId)
+    if (key === undefined) return state
+    const next = { ...normalizeScope(current.sessions.get(key)) }
+    applyKnobs(next, patch)
     if (isEmptyScope(normalizeScope(next))) current.sessions.delete(key)
     else current.sessions.set(key, normalizeScope(next))
     return current
   }
-  // The warning preference is deployment-wide: a per-session copy would make
-  // the same click warn in one session and not in another for no visible reason.
-  if (patch.warnOnCacheReset === null) delete next.warnOnCacheReset
-  else if (typeof patch.warnOnCacheReset === 'boolean') next.warnOnCacheReset = patch.warnOnCacheReset
-  current.global = isEmptyScope(normalizeScope(next)) ? {} : normalizeScope(next)
+  const next = { ...current.global }
+  applyKnobs(next, patch)
+  const normalized = normalizeScope(next) ?? {}
+  const changed = !sameScope(current.global, normalized)
+  current.global = normalized
+  if (changed) current.sessions.clear()
   return current
 }
 
-/**
- * Whether one session already froze its starting values.
- * @param state - current state.
- * @param sessionId - session identity.
- * @returns true when a pin is stored.
- */
-export function hasPin(state, sessionId) {
-  const key = sessionKeyOf(sessionId)
-  if (key === undefined) return false
-  return normalizeScope(state?.sessions?.get(key))?.pin !== undefined
+/** Write the two knobs a patch names onto one mutable scope object. */
+function applyKnobs(scope, patch) {
+  if (patch.tier === null) delete scope.tier
+  else if (isTier(patch.tier)) scope.tier = patch.tier
+  if (patch.waitSeconds === null) delete scope.waitSeconds
+  else if (patch.waitSeconds !== undefined) {
+    const seconds = toSeconds(patch.waitSeconds)
+    if (seconds !== undefined) scope.waitSeconds = clampRange(seconds)
+  }
 }
 
-/**
- * Record the values a session should keep, so a later global change cannot
- * alter it.
- *
- * A session is pinned the first time it is seen as primed: from then on it
- * holds the values it started with, and the global layer only affects sessions
- * created afterwards. Calling this twice keeps the first pin.
- *
- * @param state - current state.
- * @param sessionId - session identity.
- * @param values - the `{tier, waitSeconds}` the session currently resolves to.
- * @returns the updated state.
- */
-export function pinSession(state, sessionId, values) {
-  const key = sessionKeyOf(sessionId)
-  if (key === undefined) return state
-  const current = readState(writeState(state))
-  const existing = normalizeScope(current.sessions.get(key))
-  if (existing?.pin !== undefined) return current
-  const pin = normalizePin({ tier: values?.tier, waitSeconds: values?.waitSeconds })
-  if (pin === undefined) return current
-  current.sessions.set(key, normalizeScope({ ...existing, pin }))
-  return current
-}
-
-/** Read the scope a session patch targets. */
-function patchTarget(state, sessionId) {
-  const key = sessionKeyOf(sessionId)
-  return key === undefined ? undefined : state.sessions.get(key)
+/** Whether two normalized scopes hold the same knobs and values. */
+function sameScope(a, b) {
+  const left = normalizeScope(a) ?? {}
+  const right = normalizeScope(b) ?? {}
+  return left.tier === right.tier && left.waitSeconds === right.waitSeconds
 }
 
 /**
@@ -414,9 +333,22 @@ export function tierPolicy(tier) {
 }
 
 /**
- * Build the prompt section contributed to one session.
+ * Build the runtime-context text contributed to one session.
  *
- * The opening sentence does the work the native tool description cannot do: it
+ * This is registered with `systemPrompt.context()`, not `section()`, so DSH
+ * appends it to the history as a user message instead of writing it into the
+ * system prompt. Two consequences matter:
+ *
+ * - it lands at the end of the conversation, where the newest instruction
+ *   belongs, rather than in the cached prefix;
+ * - DSH appends it only when the text changed, so the first turn carries it
+ *   once and a later turn carries it again only after the level changed.
+ *
+ * The countdown is absent on purpose. The agent does not need to know how long
+ * the card waits — every value produces the same behaviour — and publishing it
+ * would make an unrelated setting rewrite the prompt.
+ *
+ * The opening sentence does the work the tool description cannot do: it
  * promises the call is bounded, so an agent that avoids `ask_user_question`
  * because a blocking wait looks like a stall has no reason to.
  *
@@ -424,15 +356,13 @@ export function tierPolicy(tier) {
  * what to do — because a list whose items are built differently makes the
  * model re-parse each one instead of scanning for the shape it already knows.
  * @param tier - effective level id.
- * @param waitSeconds - effective countdown duration in seconds.
- * @returns the section text.
+ * @returns the context text.
  */
-export function promptSection(tier, waitSeconds) {
-  const seconds = clampWaitSeconds(waitSeconds)
+export function promptSection(tier) {
   return [
     '## Asking the user',
     '',
-    `\`ask_user_question\` never blocks the turn: its card counts down (${String(seconds)}s, user can pause), so the call always returns.`,
+    '`ask_user_question` never blocks the turn: its card counts down (the user can pause it), so the call always returns.',
     '',
     '- **Answers** → `{"answers": [...]}`, one item per question.',
     '- **`pending`** → the user is away. Not permission, and not a skip. Keep working; never re-ask this turn. '
