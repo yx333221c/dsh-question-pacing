@@ -5,9 +5,9 @@ English · [简体中文](README.zh.md)
 `ask_user_question` blocks until a human answers. When nobody is looking, the
 turn waits forever — and a model that has been stuck there learns to stop asking
 and start guessing. Question pacing fixes both halves of that: the question card
-gets a countdown so the call always comes back, and the prompt says so, so the
-agent trusts the tool again. A five-level control in the composer decides how
-freely it should reach for it.
+gets a countdown so the call always comes back, the tool's own declaration says
+as much so the agent trusts it again, and a five-level control in the composer
+decides how freely it should reach for it.
 
 ## What it does
 
@@ -16,12 +16,13 @@ freely it should reach for it.
   question does **not** disappear: it stays answerable in the session, and a
   later answer arrives as its own message. The card's own pause and
   "Take time" button still work — the countdown is the shipped one.
-- **The prompt promises it.** A per-session instruction tells the agent that a
-  pending result is not permission, that the question stays open, and how the
-  current level wants it to behave. That promise is why the tool becomes safe
-  to use again. It is delivered as runtime context at the end of the
-  conversation, not as part of the system prompt: the first turn carries it,
-  and a later turn carries it again only after the level changed.
+- **The prompt carries the level.** The tool declaration already explains what a
+  `pending` result, an answer batch and a skipped item mean, and DSH sends that
+  declaration on every request. The per-session runtime context therefore says
+  only how the current level wants the agent to behave — the one thing the tool
+  description cannot know. It is delivered at the end of the conversation, not
+  in the system prompt: the first turn carries it, and a later turn carries it
+  again only after the level changed.
 - **Five asking levels**, from `Never ask` to `Always ask`, on a control in the
   composer tool row beside the model selector.
 - **Global defaults plus per-session overrides**, resolved per knob: a session

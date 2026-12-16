@@ -361,15 +361,32 @@ test('an unknown level falls back to the middle policy', () => {
   assert.equal(tierPolicy('bogus'), tierPolicy(DEFAULT_TIER))
 })
 
-test('the context text states the pending contract without a countdown', () => {
+test('the context text carries the level policy and no countdown', () => {
   const text = promptSection('balanced')
-  assert.match(text, /ask_user_question/)
-  assert.match(text, /pending/)
-  assert.match(text, /never blocks/)
+  assert.match(text, /^## Asking the user/)
   // The countdown is a Host-side timer the agent does not need to know about,
   // and publishing it made an unrelated setting rewrite the prompt.
   assert.doesNotMatch(text, /\d+\s*s\b/, 'no published duration')
   assert.doesNotMatch(text, /second/i, 'no published duration')
+})
+
+test('the tool declaration is not restated in the runtime text', () => {
+  // The timed tool schema already tells the model what `pending`, an answer
+  // batch and a skipped item mean, and the engine sends that declaration on
+  // every request. A second copy in the history costs tokens and adds nothing;
+  // the runtime text only has to say which asking level this session wants.
+  const text = promptSection('balanced')
+  assert.doesNotMatch(text, /pending/i, 'no pending contract')
+  assert.doesNotMatch(text, /answers\b/i, 'no answer shape')
+  assert.doesNotMatch(text, /never blocks/i, 'no bounded-call statement')
+  assert.doesNotMatch(text, /empty .?selected/i, 'no skip rule')
+  assert.doesNotMatch(text, /`/, 'no inline schema syntax')
+})
+
+test('the runtime text is exactly the heading plus the level policy', () => {
+  for (const tier of TIERS) {
+    assert.equal(promptSection(tier), `## Asking the user\n\n${tierPolicy(tier)}`)
+  }
 })
 
 test('the same level always renders the same text', () => {
@@ -405,33 +422,14 @@ test('changing the level is what makes the next turn publish again', () => {
   assert.notEqual(after, before, 'a level change must re-publish')
 })
 
-test('the three rules share one what-you-see / what-it-means shape', () => {
-  const rules = promptSection('balanced').split('\n').filter(line => line.startsWith('- **'))
-  assert.equal(rules.length, 3, 'exactly three rules')
-  for (const rule of rules) {
-    // Every rule opens with a bold outcome and an arrow, so the model scans one
-    // shape three times instead of re-parsing three different sentence types.
-    assert.match(rule, /^- \*\*.+?\*\* → /, `rule does not follow the shared shape: ${rule.slice(0, 40)}`)
-  }
-  assert.match(rules[0], /answers/)
-  assert.match(rules[1], /pending/)
-  assert.match(rules[2], /selected/)
-})
-
 test('the context text stays compact enough to append to a conversation', () => {
-  // It is now a history message, not a prefix, but it still costs tokens each
-  // time the level changes. The first draft was 917 characters.
+  // It is a history message, not a prefix, but it still costs tokens each
+  // time the level changes. With only the level policy it is far below the
+  // budget; the ceiling guards against a regression that re-adds prose.
   for (const tier of TIERS) {
     const text = promptSection(tier)
-    assert.ok(text.length < 800, `${tier} text is ${String(text.length)} chars`)
+    assert.ok(text.length < 500, `${tier} text is ${String(text.length)} chars`)
   }
-})
-
-test('the pending rule keeps all three of its obligations', () => {
-  const pendingRule = promptSection('balanced').split('\n').find(line => line.includes('pending'))
-  assert.match(pendingRule, /not permission/i, 'pending is not permission')
-  assert.match(pendingRule, /never re-ask/i, 'do not re-ask in the same turn')
-  assert.match(pendingRule, /stays answerable/i, 'the question survives the timeout')
 })
 
 test('the context text embeds the level policy', () => {

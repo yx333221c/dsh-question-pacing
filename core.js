@@ -344,30 +344,21 @@ export function tierPolicy(tier) {
  * - DSH appends it only when the text changed, so the first turn carries it
  *   once and a later turn carries it again only after the level changed.
  *
+ * The text carries **only the asking-level policy**. The tool declaration
+ * already states what `pending`, an answer batch and a skipped item mean, and
+ * the engine puts that declaration in front of the model on every request — a
+ * second copy in the history costs tokens and adds nothing. The level, by
+ * contrast, is a per-session user preference the tool description cannot know.
+ *
  * The countdown is absent on purpose. The agent does not need to know how long
  * the card waits — every value produces the same behaviour — and publishing it
  * would make an unrelated setting rewrite the prompt.
- *
- * The opening sentence does the work the tool description cannot do: it
- * promises the call is bounded, so an agent that avoids `ask_user_question`
- * because a blocking wait looks like a stall has no reason to.
- *
- * The three rules then share one shape — **what you see** → what it means →
- * what to do — because a list whose items are built differently makes the
- * model re-parse each one instead of scanning for the shape it already knows.
  * @param tier - effective level id.
  * @returns the context text.
  */
 export function promptSection(tier) {
   return [
     '## Asking the user',
-    '',
-    '`ask_user_question` never blocks the turn: its card counts down (the user can pause it), so the call always returns.',
-    '',
-    '- **Answers** → `{"answers": [...]}`, one item per question.',
-    '- **`pending`** → the user is away. Not permission, and not a skip. Keep working; never re-ask this turn. '
-      + 'The question stays answerable, and a later answer arrives as its own message.',
-    '- **Empty `selected`, no `custom`** → the user skipped it. Continue without it; never re-ask.',
     '',
     tierPolicy(tier),
   ].join('\n')

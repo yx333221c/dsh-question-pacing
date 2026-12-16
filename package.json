@@ -1,6 +1,6 @@
 {
   "name": "@yx333221c/dsh-question-pacing",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
   "description": "Make ask_user_question safe to use: a configurable countdown that returns pending instead of blocking, an asking-level control in the composer, and a policy the agent is told once at the end of the conversation.",
   "exports": {
@@ -41,3 +41,4 @@
     }
   }
 }
+

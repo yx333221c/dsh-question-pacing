@@ -133,12 +133,15 @@ ids still resolve through the global layer.
 
 ## The injected policy
 
-`core.js#promptSection()` builds one text block per Agent:
+`core.js#promptSection()` builds one text block per Agent: a heading and the
+current level's policy. Nothing else.
 
-1. a fixed half that says the call is bounded, what `pending` means, and what a
-   skipped answer means — the part the native tool description cannot say while
-   the blocking definition is in effect;
-2. the current level's policy.
+The tool declaration already states the calling contract — that the call never
+blocks indefinitely, that `pending` is not permission, and that an empty
+`selected` with no `custom` is a skip. DSH sends that declaration to the model on
+every request, so repeating it in the history would cost tokens and change
+nothing. The level, by contrast, is a per-session user preference that the tool
+description cannot carry, which is exactly what this contribution is for.
 
 It is registered with `systemPrompt.context()`, **not** `systemPrompt.section()`.
 The difference is where it lands and how often it is written:
@@ -167,10 +170,10 @@ it got one. So the lifetime the plugin wants comes for free:
 
 0.2.x wrote `(${seconds}s, user can pause)` into the text. That made an
 unrelated setting rewrite the prompt, and the agent never needed the number:
-every value produces the same behaviour. The text now says only that the card
-counts down and the user can pause it. `test/core.test.mjs` asserts the absence,
-and asserts that two renders of one level are byte-identical — the property the
-skip-on-unchanged comparison depends on.
+every value produces the same behaviour. The text does not mention the countdown
+at all. `test/core.test.mjs` asserts the absence, asserts that two renders of one
+level are byte-identical — the property the skip-on-unchanged comparison depends
+on — and asserts that the calling contract is not restated there.
 
 ## Limits
 
@@ -217,6 +220,15 @@ skip-on-unchanged comparison depends on.
 | `0.2.0` | DSH `0.2.2-rc.5` | Cache-reset warning with a settings opt-out; sessions pin their starting values so a global change only affects new sessions; shorter, uniformly shaped prompt; hover and active states actually paint; no machine paths in shipped files |
 | `0.3.0` | DSH `0.2.2-rc.5` | Policy moved from a prompt section to appended runtime context; the countdown left the text; pins and the cache warning removed; state stores deviations only; editing a default clears the overrides |
 | `0.4.0` | DSH `0.3.0-rc.2` | Adapted to the 0.3 host: the route declares `auth: 'required'` instead of calling the removed `connection.requestRejection(req)`; `engines.dsh` raised to `^0.3.0-rc.2` |
+| `0.4.1` | DSH `0.3.0-rc.2` | The runtime context no longer restates the tool declaration (`pending`, answer batch, skipped item); it carries only the asking-level policy |
+
+`0.4.1` removes duplicated text. The timed tool declaration this plugin
+registers already tells the model that the call never blocks indefinitely, what
+`pending` means and what an empty `selected` with no `custom` is, and DSH sends
+those tool declarations on every request. Repeating the same three rules in the
+runtime context cost tokens on each append and said nothing new. The context is
+now the heading plus the level policy; a different level still renders a
+different text, so the append-on-change lifetime is unchanged.
 
 `0.4.0` is a maintenance release for a host change. DSH `0.3.0-rc.2` removed
 `connection.requestRejection()` and moved route admission into WebServer:
