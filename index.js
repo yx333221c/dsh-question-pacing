@@ -442,19 +442,12 @@ export function apply(ctx) {
     for (const agent of agents.list()) applyTo(agent)
   })()
 
-  // The route is its own lifecycle: `webServer` and `connection` may activate
-  // after this row, so waiting on them keeps the control working either way.
-  ctx.inject(['webServer', 'connection'], browser => {
-    const { webServer, connection } = browser
-
-    /** Answer an unauthenticated or foreign request; true when it was rejected. */
-    const rejected = (req, res) => {
-      const rejection = connection.requestRejection(req)
-      if (rejection === undefined) return false
-      res.statusCode = rejection
-      res.end()
-      return true
-    }
+  // The route is its own lifecycle: `webServer` may activate after this row,
+  // so waiting on it keeps the control working either way. No `connection`
+  // service is needed: the route's own `auth` policy is enforced by WebServer
+  // before the handler runs, so a rejection never reaches our code.
+  ctx.inject(['webServer'], browser => {
+    const { webServer } = browser
 
     const sendJson = (res, status, body) => {
       res.statusCode = status
@@ -506,9 +499,10 @@ export function apply(ctx) {
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: `${ROUTE_BASE}/state`,
+      // WebServer enforces this before the handler runs: a live Peer is
+      // required, and 401/403/503 are answered by the server itself.
+      auth: 'required',
       handler: async (req, res) => {
-        if (rejected(req, res)) return
-
         if (req.method === 'GET') {
           sendJson(res, 200, view(sessionParam(req)))
           return

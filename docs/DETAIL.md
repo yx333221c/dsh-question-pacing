@@ -1,6 +1,6 @@
 # Question pacing — design detail
 
-**Evidence.** Everything here was read out of the installed DSH `0.2.2-rc.5`
+**Evidence.** Everything here was re-read out of the installed DSH `0.3.0-rc.2`
 packages under the Desktop archive `app.asar` (`<install>/resources/app.asar/dsh/
 node_modules/@deepseek-ai/`). That path is provenance for the reading, not an
 instruction: every package path below is package-relative, and nothing here
@@ -216,6 +216,25 @@ skip-on-unchanged comparison depends on.
 | `0.1.2` | DSH `0.2.2-rc.5` | Record both channels as published |
 | `0.2.0` | DSH `0.2.2-rc.5` | Cache-reset warning with a settings opt-out; sessions pin their starting values so a global change only affects new sessions; shorter, uniformly shaped prompt; hover and active states actually paint; no machine paths in shipped files |
 | `0.3.0` | DSH `0.2.2-rc.5` | Policy moved from a prompt section to appended runtime context; the countdown left the text; pins and the cache warning removed; state stores deviations only; editing a default clears the overrides |
+| `0.4.0` | DSH `0.3.0-rc.2` | Adapted to the 0.3 host: the route declares `auth: 'required'` instead of calling the removed `connection.requestRejection(req)`; `engines.dsh` raised to `^0.3.0-rc.2` |
+
+`0.4.0` is a maintenance release for a host change. DSH `0.3.0-rc.2` removed
+`connection.requestRejection()` and moved route admission into WebServer:
+a route now declares `auth` (`'anonymous' | 'required' | 'deny'`, default
+`required`), and WebServer answers 401/403/503 itself before the handler runs.
+The plugin used to call `connection.requestRejection(req)` from inside its
+handler, which no longer exists; that call is gone and the route states
+`auth: 'required'` explicitly so the policy is visible at the registration.
+The rest of the plugin was verified against the running 0.3.0-rc.2 host:
+`systemPrompt.context()` still appends the policy only when the text changes,
+`agent.ctx.tools.register({ name, description, parameters, output, execute })`
+still shadows the preset's `ask_user_question`, `userQuestions.askTimed/ask`
+and the `timeout` marker in the request header are unchanged, and the three
+client slots (`conversation.input.right`, `settings.section`,
+`conversation.input.dock`) remain live with the same standard props.
+
+Because `requestRejection` was removed, the range is no longer open to 0.2.x:
+`^0.3.0-rc.2` accepts 0.3.0-rc.2 and later 0.3.x but excludes 0.2.x.
 
 `0.3.0` supersedes two decisions from `0.2.0` on purpose. Pinning existed
 because a global change rewrote a running conversation's cached prefix; once
@@ -258,7 +277,8 @@ this plugin does too.
 
 | File | Role |
 |---|---|
-| `core.js` | Pure state, resolution, prompt text — the only unit-tested module |
+| `core.js` | Pure state, resolution, prompt text — the only pure-logic module |
 | `index.js` | Host half: scoped tool + runtime context, `agent/created` wiring, HTTP route |
 | `client.js` | Browser half: shared store, composer control, settings section, dock row |
-| `test/core.test.mjs` | 32 tests over `core.js` |
+| `test/core.test.mjs` | 49 tests over `core.js` |
+| `test/route.test.mjs` | 2 tests over the route registration `apply()` makes (auth policy, no removed `connection` seam) |

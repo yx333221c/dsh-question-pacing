@@ -35,7 +35,7 @@
 
 ## 安装
 
-需要 DSH `0.2.2-rc.5` 或更新版本（即 `engines.dsh` 下限）。
+需要 DSH `0.3.0-rc.2` 或更新版本（即 `engines.dsh` 下限）。
 
 两个渠道都已发布：[npm 上的 `@yx333221c/dsh-question-pacing`](https://www.npmjs.com/package/@yx333221c/dsh-question-pacing)，
 以及 [GitHub 上的 yx333221c/dsh-question-pacing](https://github.com/yx333221c/dsh-question-pacing)。

@@ -66,7 +66,7 @@ to request a genuinely blocking wait.
 
 ## Install
 
-Requires DSH `0.2.2-rc.5` or newer (the `engines.dsh` lower bound).
+Requires DSH `0.3.0-rc.2` or newer (the `engines.dsh` lower bound).
 
 Published on both channels: [`@yx333221c/dsh-question-pacing`](https://www.npmjs.com/package/@yx333221c/dsh-question-pacing)
 on npm, and [yx333221c/dsh-question-pacing](https://github.com/yx333221c/dsh-question-pacing)
