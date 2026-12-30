@@ -1,6 +1,6 @@
 # Question pacing — design detail
 
-**Evidence.** Everything here was re-read out of the installed DSH `0.3.0-rc.2`
+**Evidence.** Everything here was re-read out of the installed DSH `0.4.0-rc.2`
 packages under the Desktop archive `app.asar` (`<install>/resources/app.asar/dsh/
 node_modules/@deepseek-ai/`). That path is provenance for the reading, not an
 instruction: every package path below is package-relative, and nothing here
@@ -221,6 +221,15 @@ on — and asserts that the calling contract is not restated there.
 | `0.3.0` | DSH `0.2.2-rc.5` | Policy moved from a prompt section to appended runtime context; the countdown left the text; pins and the cache warning removed; state stores deviations only; editing a default clears the overrides |
 | `0.4.0` | DSH `0.3.0-rc.2` | Adapted to the 0.3 host: the route declares `auth: 'required'` instead of calling the removed `connection.requestRejection(req)`; `engines.dsh` raised to `^0.3.0-rc.2` |
 | `0.4.1` | DSH `0.3.0-rc.2` | The runtime context no longer restates the tool declaration (`pending`, answer batch, skipped item); it carries only the asking-level policy |
+| `0.4.2` | DSH `0.4.0-rc.2` | `engines.dsh` raised to `^0.4.0-rc.2`: DSH 0.4.0-rc.2 refused the bundle as `incompatible-version` on the old `^0.3.0-rc.2` range. No surface change was needed — `systemPrompt.context()`, `tools.register()`, `userQuestions.askTimed()`, WebServer route `auth` and the three client slots are unchanged |
+
+`0.4.2` is a compatibility-range fix for DSH `0.4.0-rc.2`. That host refused
+the 0.4.1 bundle at startup with `incompatible-version` because `^0.3.0-rc.2`
+stops below 0.4.0; the plugin row was skipped and the composer control and
+settings section disappeared. The upgrade guides between 0.3.0-rc.2 and
+0.4.0-rc.2 were read in full: none touches a surface this plugin uses. The
+plugin's own code is unchanged; only `engines.dsh` and the documents changed.
+The new range `^0.4.0-rc.2` accepts 0.4.0-rc.2 and later 0.4.x.
 
 `0.4.1` removes duplicated text. The timed tool declaration this plugin
 registers already tells the model that the call never blocks indefinitely, what
